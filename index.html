@@ -331,7 +331,7 @@
 
         <div id="photo-box">
           <div class="flex items-center justify-between gap-2 mb-2">
-            <p class="text-[14px] font-extrabold text-slate-800">② 잔고 화면 캡처를 고르세요<span class="hidden md:inline text-[13px] font-bold text-slate-500"> · Ctrl+V로 붙여넣기도 됩니다</span></p>
+            <p class="text-[14px] font-extrabold text-slate-800">② 사진을 고르세요<span class="hidden md:inline text-[13px] font-bold text-slate-500"> · Ctrl+V로 붙여넣기도 됩니다</span></p>
             <button type="button" onclick="toggleApiKeyBox()" id="btn-apikey-status">API 키 설정</button>
           </div>
           <div id="apikey-box" class="hidden mb-3 p-3 rounded-xl bg-white border border-indigo-200 space-y-2">
@@ -344,14 +344,18 @@
               <button type="button" onclick="saveGeminiApiKey()" class="px-4 rounded-xl bg-indigo-600 text-white text-[14px] font-bold whitespace-nowrap">저장</button>
             </div>
           </div>
-          <p class="text-[13px] text-slate-500 leading-relaxed mb-2">같은 계좌는 여러 장을 한꺼번에 고르세요. <strong>판 날에는 실현손익 화면(판 날짜만 조회)</strong>과 예수금 화면도 같이 고르세요. 실현손익은 추정 대신 증권사 금액이 들어갑니다. 사진은 구글로 전송되니 이름과 계좌번호는 가려 주세요.</p>
+          <p class="text-[13px] text-slate-500 leading-relaxed mb-2">잔고와 예수금 화면은 <strong>잔고 사진</strong>에, 판 날의 실현손익 화면(판 날짜만 조회)은 <strong>실현손익 사진</strong>에 넣으세요. 둘 다 고른 뒤 「사진 읽기」를 한 번 누르면 됩니다. 사진은 구글로 전송되니 이름과 계좌번호는 가려 주세요.</p>
           <div id="image-preview-list" class="flex flex-wrap gap-2 mb-2 empty:hidden"></div>
           <div class="grid grid-cols-2 gap-2">
             <label class="cursor-pointer flex items-center justify-center py-3 rounded-xl bg-white border-2 border-[#1F4E78] text-[#1F4E78] text-[15px] font-extrabold">
-              사진 고르기
+              잔고 사진
               <input id="image-file-input" type="file" accept="image/*" multiple class="hidden" onchange="handleImageSelect(event)" />
             </label>
-            <button id="btn-analyze-images" onclick="analyzeImagesWithGemini()" disabled class="py-3 rounded-xl bg-[#1F4E78] disabled:bg-slate-300 text-white text-[15px] font-extrabold">
+            <label class="cursor-pointer flex items-center justify-center py-3 rounded-xl bg-white border-2 border-amber-500 text-amber-800 text-[15px] font-extrabold">
+              실현손익 사진
+              <input id="realized-file-input" type="file" accept="image/*" multiple class="hidden" onchange="handleImageSelect(event, true)" />
+            </label>
+            <button id="btn-analyze-images" onclick="analyzeImagesWithGemini()" disabled class="col-span-2 py-3 rounded-xl bg-[#1F4E78] disabled:bg-slate-300 text-white text-[15px] font-extrabold">
               <span id="ai-btn-text">사진 읽기</span>
             </button>
           </div>
@@ -2060,9 +2064,12 @@
       }
     }
 
-    function handleImageSelect(event) {
+    const realizedFiles = new WeakSet(); // 「실현손익 사진」으로 고른 것
+
+    function handleImageSelect(event, isRealized) {
       const files = Array.from(event.target.files || []);
       if (!files.length) return;
+      if (isRealized) files.forEach(f => realizedFiles.add(f));
       selectedImageFiles = [...selectedImageFiles, ...files];
       renderImagePreviews();
       event.target.value = '';
@@ -2090,6 +2097,7 @@
         return `
           <div class="relative w-14 h-14 rounded-lg overflow-hidden border border-slate-200 shadow-sm">
             <img src="${url}" alt="미리보기" onload="window.URL.revokeObjectURL(this.src)" class="w-full h-full object-cover" />
+            <span class="absolute bottom-0 inset-x-0 text-center text-[11px] font-bold text-white ${realizedFiles.has(file) ? 'bg-amber-700' : 'bg-[#1F4E78]'}">${realizedFiles.has(file) ? '손익' : '잔고'}</span>
             <button type="button" onclick="removeSelectedImage(${idx})" class="absolute top-0 right-0 w-6 h-6 rounded-full bg-slate-900/75 text-white text-[14px] leading-none flex items-center justify-center">&times;</button>
           </div>
         `;
@@ -2207,9 +2215,13 @@
 6. 퇴직연금 화면의 "전일 평가액"은 eval입니다. "오늘 매수"와 현금성자산은 items에 넣지 마세요. 종목별 평가손익만 있고 평가금액이 없으면 eval은 0으로 두세요.
 7. realized는 종목별 실현손익이 보이는 화면에서만 적으세요. 평가손익과 섞지 마세요. 없으면 빈 배열입니다.`;
 
-        const parts = [{ text: prompt }];
+        const marked = files.map((f, i) => (realizedFiles.has(f) ? i + 1 : 0)).filter(Boolean);
+        const hint = marked.length ? `\n8. ${marked.join(', ')}번째 사진은 실현손익 화면입니다. 이 사진에서는 realized만 적고 items와 deposits는 만들지 마세요.` : '';
+        const parts = [{ text: prompt + hint }];
         for (const f of files) parts.push(await imagePart(f));
-        const answer = await askGemini(parts);
+        let answer = await askGemini(parts);
+        // 실현손익 사진만 골랐으면 잔고로 잘못 읽은 줄은 쓰지 않습니다.
+        if (marked.length === files.length) answer = { realized: Array.isArray(answer) ? [] : answer.realized };
 
         const list = v => (Array.isArray(v) ? v.filter(x => x && typeof x === 'object') : []);
         const items = list(Array.isArray(answer) ? answer : answer.items);
