@@ -278,13 +278,6 @@
     <section id="tab-history" class="tab-section hidden space-y-4">
       <div id="realized-summary" class="bg-white p-4 rounded-2xl shadow-sm border border-slate-200/80 tabular-nums"></div>
 
-      <div class="bg-white p-4 rounded-2xl shadow-sm border border-slate-200/80 space-y-2.5">
-        <h3 class="text-[15px] font-extrabold text-slate-800">실현손익 사진 넣기</h3>
-        <p class="text-[13px] text-slate-500 leading-relaxed">증권사 실현손익 화면을 <b>판 날짜만 조회해서</b> 캡처해 올리면, 읽어서 아래 매도 줄에 적습니다. 저장하기 전에 한 번 보여 드립니다.</p>
-        <input id="realized-photo" type="file" accept="image/*" multiple onchange="readRealizedPhotos(this)" class="hidden" />
-        <button id="realized-photo-btn" type="button" onclick="document.getElementById('realized-photo').click()" class="w-full px-4 py-3 rounded-xl bg-[#1F4E78] text-white text-[15px] font-extrabold">사진 고르기</button>
-      </div>
-
       <div class="grid grid-cols-3 gap-1 bg-slate-200/70 p-1 rounded-xl">
         <button onclick="setStoryView('trade')" data-story="trade" class="story-btn">매매 내역</button>
         <button onclick="setStoryView('daily')" data-story="daily" class="story-btn">날짜별 잔액</button>
@@ -351,7 +344,7 @@
               <button type="button" onclick="saveGeminiApiKey()" class="px-4 rounded-xl bg-indigo-600 text-white text-[14px] font-bold whitespace-nowrap">저장</button>
             </div>
           </div>
-          <p class="text-[13px] text-slate-500 leading-relaxed mb-2">같은 계좌는 여러 장을 한꺼번에 고르세요. <strong>예수금 화면과 실현손익 화면</strong>도 같이 올리면 함께 읽습니다. 사진은 구글로 전송되니 이름과 계좌번호는 가려 주세요.</p>
+          <p class="text-[13px] text-slate-500 leading-relaxed mb-2">같은 계좌는 여러 장을 한꺼번에 고르세요. <strong>판 날에는 실현손익 화면(판 날짜만 조회)</strong>과 예수금 화면도 같이 고르세요. 실현손익은 추정 대신 증권사 금액이 들어갑니다. 사진은 구글로 전송되니 이름과 계좌번호는 가려 주세요.</p>
           <div id="image-preview-list" class="flex flex-wrap gap-2 mb-2 empty:hidden"></div>
           <div class="grid grid-cols-2 gap-2">
             <label class="cursor-pointer flex items-center justify-center py-3 rounded-xl bg-white border-2 border-[#1F4E78] text-[#1F4E78] text-[15px] font-extrabold">
@@ -1558,7 +1551,7 @@
                         <span class="text-[13.5px] font-extrabold whitespace-nowrap ${colorClass(item.amountDiff)}">${fmtKRW(item.amountDiff, true)}</span>
                       </div>
                       ${isSell ? `<div class="mt-1 flex justify-end items-baseline gap-1.5 text-[13px] font-bold"><span class="text-slate-500">실현손익</span>
-                        <span class="font-extrabold ${known ? colorClass(item.realized) : 'text-amber-700'}">${known ? fmtKRW(item.realized, true) : '사진으로 넣거나 눌러서 입력'}</span>
+                        <span class="font-extrabold ${known ? colorClass(item.realized) : 'text-amber-700'}">${known ? fmtKRW(item.realized, true) : '눌러서 입력'}</span>
                         ${known && item.estimated ? '<span class="px-1 rounded bg-amber-100 text-amber-800 text-[11px]">추정</span>' : ''}</div>` : ''}
                     </div>
                     <div id="${detailId}" class="hidden px-4 pb-3 pt-2 bg-slate-50 border-t border-slate-100 space-y-2">
@@ -2359,107 +2352,6 @@
         });
     }
 
-    // 매매 스토리의 사진 칸: 실현손익 화면을 읽어 날짜에 상관없이 맞는 매도 줄에 적습니다.
-    async function readRealizedPhotos(input) {
-      const files = Array.from(input.files || []);
-      input.value = '';
-      if (!files.length) return;
-      if (!(localStorage.getItem('gemini_api_key') || '').trim()) {
-        switchTab('update');
-        toggleApiKeyBox(true);
-        showToast('먼저 제미나이 API 키를 저장해 주세요.', 'error');
-        return;
-      }
-      const btn = document.getElementById('realized-photo-btn');
-      btn.disabled = true;
-      btn.textContent = '읽는 중...';
-      try {
-        const parts = [{ text: `당신은 한국 증권사 앱의 실현손익 화면에서 숫자를 정확히 옮기는 전문가입니다.
-아래 모양의 JSON 객체 하나로만 응답하세요.
-{"realized": [{"account": "화면에 보이는 계좌명 또는 빈 글자", "name": "종목명 또는 해외 티커", "date": "그 줄의 매도일 YYYY-MM-DD 또는 빈 글자", "amount": 실현손익(원)}]}
-규칙:
-1. 종목별 실현손익만 적으세요. 합계 행, 평가손익, 수익률, 매도금액은 넣지 마세요.
-2. 손실은 반드시 음수로 적으세요. 파란색, ▼, 괄호, - 표시는 손실입니다.
-3. 원화와 달러가 함께 있으면 원화를 적으세요. 원화가 없으면 그 줄은 빼세요.
-4. 여러 장에 겹쳐 찍힌 같은 줄은 한 번만 적으세요.
-5. 날짜와 계좌가 안 보이면 추측하지 말고 빈 글자로 두세요.` }];
-        for (const f of files) parts.push(await imagePart(f));
-        const answer = await askGemini(parts);
-        const list = (Array.isArray(answer.realized) ? answer.realized : []).filter(x => x && x.name && /[0-9]/.test(String(x.amount)));
-        if (!list.length) {
-          showToast('사진에서 실현손익을 찾지 못했습니다.', 'error');
-          return;
-        }
-        planRealizedFromPhotos(list);
-      } catch (err) {
-        console.error(err);
-        showToast(err instanceof SyntaxError ? '사진을 읽은 결과가 깨졌습니다. 다시 올려 주세요.' : err.message || '사진을 읽는 중 오류가 났습니다.', 'error');
-      } finally {
-        btn.disabled = false;
-        btn.textContent = '사진 고르기';
-      }
-    }
-
-    function planRealizedFromPhotos(list) {
-      const sells = state.history.flatMap(g => g.items.filter(it => it.badge === 'sell').map(it => ({ it, date: g.date })));
-      const groups = new Map();
-      const skipped = [];
-      const day = d => Date.parse(d) / 86400000;
-      list.forEach(x => {
-        const account = matchAccountHint(x.account);
-        const names = [String(x.name).trim(), normalizeStockName(x.name, account || '삼성 해외01')];
-        let hits = sells.filter(s => names.includes(s.it.name) && (!account || !s.it.account || s.it.account === account));
-        const date = /^\d{4}-\d{2}-\d{2}$/.test(x.date || '') ? x.date : '';
-        if (date) {
-          // 앱에 저장한 날은 실제 판 날보다 며칠 뒤일 수 있어 가장 가까운 날을 씁니다.
-          hits = hits.filter(s => Math.abs(day(s.date) - day(date)) <= 3);
-          hits.sort((a, b) => Math.abs(day(a.date) - day(date)) - Math.abs(day(b.date) - day(date)));
-        } else {
-          // 날짜가 없으면 아직 확정하지 않은 매도 가운데 가장 최근 날을 씁니다.
-          const open = hits.filter(s => s.it.realized === undefined || s.it.estimated);
-          if (open.length) hits = open;
-          hits.sort((a, b) => b.date.localeCompare(a.date));
-        }
-        if (hits.length) hits = hits.filter(s => s.date === hits[0].date);
-        if (!hits.length) { skipped.push(`${x.name} (맞는 매도 줄 없음)`); return; }
-        if (new Set(hits.map(s => s.it.account || '')).size > 1) { skipped.push(`${x.name} (어느 계좌인지 모름)`); return; }
-        const key = hits.map(s => s.it.id).join(',');
-        const g = groups.get(key) || { hits, amount: 0 };
-        g.amount += Math.round(parseNumber(x.amount));
-        groups.set(key, g);
-      });
-
-      const plan = [];
-      groups.forEach(({ hits, amount }) => {
-        const sold = hits.map(s => {
-          const [a, b] = s.it.qtyText.replace(/주|,/g, '').split('→').map(Number);
-          return Math.max(0, a - b) || 0;
-        });
-        const all = sold.reduce((a, b) => a + b, 0);
-        let rest = amount;
-        hits.forEach((s, i) => {
-          const part = i === hits.length - 1 ? rest : Math.round(all ? amount * sold[i] / all : amount / hits.length);
-          rest -= part;
-          plan.push({ ...s, part });
-        });
-      });
-      if (!plan.length) {
-        showToast(`적을 수 있는 매도 줄이 없습니다. 잔고를 먼저 저장해 주세요. ${skipped.join(', ')}`, 'error');
-        return;
-      }
-      openConfirmModal('실현손익 적기',
-        plan.map(p => `${p.date} ${p.it.name} ${p.it.qtyText}\n  ${p.it.realized === undefined ? '' : fmtKRW(p.it.realized, true) + ' → '}${fmtKRW(p.part, true)}`).join('\n')
-        + (skipped.length ? `\n\n적지 않은 것: ${skipped.join(', ')}` : '')
-        + (plan.some(p => !p.it.counted) ? '\n\n예전 내역은 기록만 하고 전체 실현손익은 바꾸지 않습니다.' : '')
-        + '\n\n이대로 적을까요?', () => {
-          saveUndo();
-          plan.forEach(p => setItemRealized(p.it, p.part));
-          saveState();
-          renderAll();
-          showToast('실현손익을 적었습니다.');
-        });
-    }
-
     // 잘못 읽었을 가능성이 있는 줄을 찾습니다.
     function rowWarnings(r) {
       const w = [];
@@ -2761,6 +2653,8 @@
       document.getElementById('money-note').textContent = !stagingSells.length ? '' : isTrade
         ? '실현손익은 거래 금액으로 계산했습니다(수수료·세금 제외). 증권사 숫자와 다르면 고쳐 주세요.'
         : '잔고 화면에는 매도 금액이 없어 지난번 평가손익으로 추정했습니다. 증권사 실현손익 화면의 금액으로 고쳐 주세요. 그 화면을 캡처해 함께 올려도 됩니다.';
+      const unused = Object.keys(stagingRealized).filter(k => !stagingSells.some(x => x.key === k));
+      if (unused.length) document.getElementById('money-note').textContent += ` 실현손익 사진에는 있지만 매도 줄이 없어 넣지 않은 종목: ${unused.map(k => k.split('::')[1]).join(', ')}`;
       document.getElementById('money-problems').innerHTML = m.problems.map(p => `<div>⚠️ ${escapeHtml(p)}</div>`).join('');
       updateMoneyPreview();
     }
