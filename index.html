@@ -417,6 +417,8 @@
           <!-- 새 표에 없는 종목 처리 -->
           <div id="staging-missing" class="hidden bg-amber-50 rounded-xl p-3.5 border border-amber-300 space-y-2 text-[13px] text-amber-900">
             <p id="missing-text" class="font-bold leading-relaxed break-words"></p>
+            <div id="missing-list" class="space-y-2"></div>
+            <p class="text-[12.5px]">한꺼번에 고르기</p>
             <label class="flex items-center gap-2 font-bold"><input id="missing-keep" type="radio" name="missing-mode" onchange="setMissingMode('keep')" class="w-4 h-4" /> 그대로 두기 (일부만 찍은 화면일 때)</label>
             <label class="flex items-center gap-2 font-bold"><input id="missing-sell" type="radio" name="missing-mode" onchange="setMissingMode('sell')" class="w-4 h-4" /> 모두 팔았음 (전체 잔고표일 때)</label>
           </div>
@@ -604,6 +606,7 @@
     let stagingDeposits = {}; // 이번에 넣을 계좌별 예수금
     let stagingHashes = [];
     let stagingSells = [];
+    let missingPick = {}; // 새 잔고표에 없는 종목을 하나씩 고른 값 (계좌::종목 → keep/sell)
     let stagingDepositAccounts = [];
     let storyView = 'trade';
     let toastTimer = null;
@@ -646,6 +649,7 @@
       s.acctUpdated = map(raw.acctUpdated, date);
       s.uploads = (Array.isArray(raw.uploads) ? raw.uploads : []).map(String).slice(-400);
       s.lastBackup = date(raw.lastBackup);
+      s.aliases = map(raw.aliases, v => String(v ?? '')); // 사진에서 읽힌 이름 → 저장된 종목 이름
       // 처음 여는 기존 자료는 기준일 잔액을 첫 기록으로 남겨, 다음 날부터 비교할 수 있게 합니다.
       unifyUsNames(s);
       if (!s.snapshots.length && s.holdings.length && s.lastUpdated) s.snapshots = [makeSnapshot(s, s.lastUpdated)];
@@ -939,6 +943,8 @@
       const name = baseStockName(raw, account);
       const held = state.holdings.filter(h => h.account === account).map(h => h.name);
       if (!name || held.includes(name)) return name;
+      const alias = (state.aliases || {})[aliasKey(account, raw)];
+      if (alias && held.includes(alias)) return alias;
       const tail = name.match(/[\s\/|·-]([A-Z]{2,6})$/);
       if (tail && held.includes(tail[1])) return tail[1];
       const key = v => String(v).toUpperCase().replace(/\(?\bA?\d{6}\b\)?/g, '').replace(/[\s()·,._-]+/g, '');
@@ -951,6 +957,112 @@
         if (cut.length === 1) return cut[0];
       }
       return name;
+    }
+
+    function nameKey(v) {
+      return String(v ?? '').toUpperCase().replace(/[\s()·,._…-]+/g, '');
+    }
+    function aliasKey(account, raw) { return account + '::' + nameKey(raw); }
+
+    // 이름이 얼마나 비슷한지 (0~1). 고르는 목록의 순서에만 씁니다.
+    function nameScore(a, b) {
+      const grams = v => { const k = nameKey(v); return k.length < 2 ? [k] : Array.from({ length: k.length - 1 }, (_, i) => k.slice(i, i + 2)); };
+      const x = grams(a), y = grams(b);
+      const rest = y.slice();
+      let hit = 0;
+      x.forEach(g => { const i = rest.indexOf(g); if (i >= 0) { hit += 1; rest.splice(i, 1); } });
+      return 2 * hit / (x.length + y.length);
+    }
+
+    function heldRow(account, name) {
+      return state.holdings.find(h => h.account === account && h.name === name);
+    }
+
+    // 이름으로 못 찾은 줄을 수량과 매수원금으로 한 번 더 맞춥니다. 둘 다 맞는 종목이 하나일 때만 맞추고, 아니면 사용자가 고릅니다.
+    function matchByNumbers(rows) {
+      let overlap = 0;
+      const out = rows.slice();
+      rows.forEach(r => {
+        if (!r.name || r.isNew || heldRow(r.account, r.name) || !(r.qty > 0) || !(r.cost > 0)) return;
+        const us = getAccountType(r.account) === 'us';
+        const gap = us ? 0.03 : 0.005; // 해외 원금은 환율 때문에 조금씩 달라집니다
+        const hits = state.holdings.filter(h => h.account === r.account && h.type !== 'kiwoom' && roundQty(h.qty) === roundQty(r.qty) && h.cost > 0
+          && Math.abs(h.cost - r.cost) <= h.cost * gap && !(us && KNOWN_TICKERS.has(h.name) && /^[A-Z.]{1,6}$/.test(r.name)));
+        if (hits.length !== 1) return;
+        if (out.some(x => x !== r && x.account === r.account && x.name === hits[0].name)) {
+          out.splice(out.indexOf(r), 1);
+          overlap += 1;
+          return;
+        }
+        r.autoFrom = r.raw || r.name;
+        r.name = hits[0].name;
+      });
+      return { rows: out, overlap };
+    }
+
+    // 기존 종목인지 새로 산 종목인지 아직 고르지 않은 줄
+    function needsPick(r) {
+      if (!r.name || r.isNew || heldRow(r.account, r.name)) return false;
+      return updateMode !== 'trade' || r.action === 'buy' || r.action === 'sell';
+    }
+
+    function pickStock(idx, value) {
+      const r = stagingRows[idx];
+      if (!r || !value) return;
+      if (!r.raw) r.raw = r.name;
+      delete r.autoFrom;
+      r.isNew = value === '__NEW__';
+      if (r.isNew) r.name = baseStockName(r.raw, r.account);
+      else { r.name = value; r.pickedFrom = r.raw; }
+      renderStaging();
+    }
+
+    function markAllNew(account) {
+      stagingRows.forEach(r => { if (r.account === account && needsPick(r)) r.isNew = true; });
+      renderStaging();
+    }
+
+    // 고른 계좌보다 다른 계좌의 종목·수량과 훨씬 잘 맞으면 그 계좌를 알려 줍니다.
+    function betterAccount() {
+      const accounts = Array.from(new Set(stagingRows.map(r => r.account)));
+      if (updateMode !== 'replace' || accounts.length !== 1 || stagingRows.length < 2) return '';
+      const count = a => stagingRows.filter(r => {
+        const h = heldRow(a, normalizeStockName(r.raw || r.name, a));
+        return h && r.qty > 0 && h.qty > 0 && Math.min(h.qty, r.qty) / Math.max(h.qty, r.qty) >= 0.6;
+      }).length;
+      const now = count(accounts[0]);
+      const best = Array.from(new Set(state.holdings.filter(h => h.type !== 'kiwoom' && h.account !== accounts[0]).map(h => h.account)))
+        .map(a => ({ a, n: count(a) })).sort((x, y) => y.n - x.n)[0];
+      return best && best.n >= now + 2 && best.n >= stagingRows.length * 0.5 ? best.a : '';
+    }
+
+    // 새 잔고표에 없는 기존 종목
+    function missingHoldings() {
+      if (updateMode !== 'replace') return [];
+      const rows = getStagingValidRows();
+      const accounts = new Set(rows.map(r => r.account));
+      const keys = new Set(rows.map(r => `${r.account}::${r.name}`));
+      return state.holdings.filter(h => accounts.has(h.account) && !keys.has(`${h.account}::${h.name}`));
+    }
+
+    // 없는 종목을 팔았다고 볼지: 직접 고른 값 → 실현손익 사진에 있는지 → 전체 선택 순서
+    function missingSold(h) {
+      const key = `${h.account}::${h.name}`;
+      if (missingPick[key]) return missingPick[key] === 'sell';
+      return missingMode === 'sell' || stagingRealized[key] !== undefined;
+    }
+
+    // 실현손익 사진에는 있는데, 잔고 사진이 일부만 찍혔을 수도 있어 물어봐야 하는 종목
+    function missingUnsure() {
+      const list = missingHoldings();
+      const inRealized = h => stagingRealized[`${h.account}::${h.name}`] !== undefined;
+      if (missingMode === 'sell' || list.every(inRealized)) return [];
+      return list.filter(h => inRealized(h) && !missingPick[`${h.account}::${h.name}`]);
+    }
+
+    function setMissingPick(key, value) {
+      missingPick[key] = value;
+      renderStagingDiff();
     }
 
     const NOT_TICKER = ['ADR', 'CLASS', 'ETF', 'ETN', 'USD', 'US', 'KRW', 'INC', 'CORP', 'LTD', 'PLC', 'CO', 'CL', 'ORD', 'COM', 'NV', 'SA', 'AG', 'AI', 'X', 'BULL', 'BEAR', 'LONG', 'SHORT'];
@@ -1970,7 +2082,8 @@
         stagingMultiAccount = detectedAccounts.size > 1;
         missingMode = 'sell';
         // 잔고표는 'hold'로 표시해, 매매내역 방식에서 수량이 더해지지 않게 합니다.
-        stagingRows = extracted.map(r => ({ ...r, action: 'hold', name: normalizeStockName(r.name, r.account) }));
+        stagingRows = matchByNumbers(extracted.map(r => ({ ...r, action: 'hold', raw: r.name, name: normalizeStockName(r.name, r.account) }))).rows;
+        missingPick = {};
         renderStaging();
         showToast(
           stagingMultiAccount
@@ -2066,10 +2179,13 @@
 
     function changeStagingAccount(newAcct) {
       if (!newAcct || !stagingRows.length) return;
-      stagingRows = stagingRows.map(r => ({ ...r, account: newAcct, name: normalizeStockName(r.name, newAcct) }));
+      const realizedNames = Object.entries(stagingRealized).map(([k, v]) => [k.split('::')[1], v]);
+      stagingRows = matchByNumbers(stagingRows.map(r => ({ ...r, account: newAcct, name: normalizeStockName(r.raw || r.name, newAcct), isNew: false, autoFrom: undefined, pickedFrom: undefined, seenAccount: '', guessed: false }))).rows;
       const oldAcct = Object.keys(stagingDeposits)[0];
       if (oldAcct) stagingDeposits = { [newAcct]: stagingDeposits[oldAcct] };
       stagingRealized = {};
+      realizedNames.forEach(([name, v]) => { stagingRealized[`${newAcct}::${normalizeStockName(name, newAcct)}`] = v; });
+      missingPick = {};
       renderStaging();
       showToast(`반영 계좌를 [${newAcct}]로 변경했습니다.`);
     }
@@ -2268,7 +2384,7 @@
 
         const prompt = `당신은 한국 증권사 앱 화면 캡처에서 숫자를 정확히 옮기는 전문가입니다.
 여러 장이면 같은 계좌의 화면을 나눠 찍은 것일 수 있습니다. 아래 모양의 JSON 객체 하나로만 응답하세요.
-{"items": [{"screenType": "balance"(잔고 화면) 또는 "trade"(체결/매매내역 화면), "action": "buy" 또는 "sell"(잔고 화면이면 "hold"), "account": "화면에 보이는 계좌명 또는 빈 글자", "name": "종목명 또는 해외 티커", "qty": 수량(소수점 주식은 소수 그대로), "cost": 매수원금 총액 또는 체결금액 총액(원), "eval": 평가금액 총액(원), "pnl": 평가손익(원)}],
+{"items": [{"image": 몇 번째 사진인지(1부터), "screenType": "balance"(잔고 화면) 또는 "trade"(체결/매매내역 화면) 또는 "realized"(실현손익 화면), "action": "buy" 또는 "sell"(잔고 화면이면 "hold"), "account": "화면에 보이는 계좌명 또는 빈 글자", "name": "종목명 또는 해외 티커", "qty": 수량(소수점 주식은 소수 그대로), "cost": 매수원금 총액 또는 체결금액 총액(원), "eval": 평가금액 총액(원), "pnl": 평가손익(원)}],
  "deposits": [{"account": "계좌명 또는 빈 글자", "amount": 예수금(원)}],
  "realized": [{"account": "계좌명 또는 빈 글자", "name": "종목명 또는 해외 티커", "amount": 실현손익(원)}]}
 규칙:
@@ -2279,18 +2395,26 @@
 5. deposits는 원화 예수금이 보일 때만 적으세요. D+2 예수금(추정예수금)이 있으면 그 값을, 없으면 예수금을 적으세요. 총자산, 주문가능금액, 출금가능금액은 예수금이 아닙니다. 없으면 빈 배열입니다.
 6. 퇴직연금 화면의 "전일 평가액"은 eval입니다. "오늘 매수"와 현금성자산은 items에 넣지 마세요. 종목별 평가손익만 있고 평가금액이 없으면 eval은 0으로 두세요.
 7. 해외 종목의 name은 한글 이름 없이 티커만 적으세요(예: MRVL). 티커가 안 보일 때만 화면의 이름을 그대로 적으세요.
-   realized는 종목별 실현손익이 보이는 화면에서만 적으세요. 평가손익과 섞지 마세요. 없으면 빈 배열입니다.`;
+   realized는 종목별 실현손익이 보이는 화면에서만 적으세요. 평가손익과 섞지 마세요. 실현손익 화면의 종목은 items에 넣지 마세요. 없으면 빈 배열입니다.`;
+        const heldNames = Array.from(new Set(state.holdings.filter(h => h.type !== 'kiwoom' && (selectedAccount === '__ALL__' || h.account === selectedAccount)).map(h => h.name)));
+        const heldHint = heldNames.length ? `\n이미 가진 종목 이름: ${heldNames.join(' / ')}\n화면의 종목이 이 중 하나와 확실히 같은 종목이면 위 이름을 글자 그대로 적으세요. 보통주와 우선주처럼 이름만 비슷한 다른 종목은 합치지 말고, 화면에 없는 종목은 적지 마세요.` : '';
 
         const marked = files.map((f, i) => (realizedFiles.has(f) ? i + 1 : 0)).filter(Boolean);
         const hint = marked.length ? `\n8. ${marked.join(', ')}번째 사진은 실현손익 화면입니다. 이 사진에서는 realized만 적고 items와 deposits는 만들지 마세요.` : '';
-        const parts = [{ text: prompt + hint }];
+        const parts = [{ text: prompt + heldHint + hint }];
         for (const f of files) parts.push(await imagePart(f));
         let answer = await askGemini(parts);
         // 실현손익 사진만 골랐으면 잔고로 잘못 읽은 줄은 쓰지 않습니다.
         if (marked.length === files.length) answer = { realized: Array.isArray(answer) ? [] : answer.realized };
 
         const list = v => (Array.isArray(v) ? v.filter(x => x && typeof x === 'object') : []);
-        const items = list(Array.isArray(answer) ? answer : answer.items);
+        const allItems = list(Array.isArray(answer) ? answer : answer.items)
+          .filter(x => x.screenType !== 'realized' && !marked.includes(Number(x.image)));
+        // 잔고 사진과 매매 사진이 섞이면 잔고만 씁니다. 잔고에는 그 매매가 이미 들어 있어 둘 다 넣으면 두 번 셉니다.
+        const isTradeRow = x => x.screenType === 'trade' || (x.screenType !== 'balance' && (x.action === 'buy' || x.action === 'sell'));
+        const hasBalance = allItems.some(x => !isTradeRow(x));
+        const items = hasBalance ? allItems.filter(x => !isTradeRow(x)) : allItems;
+        const droppedTrades = allItems.length - items.length;
         const deposits = list(answer.deposits);
         const realized = list(answer.realized);
         if (!items.length && !deposits.length && !realized.length) {
@@ -2304,7 +2428,7 @@
         renderImagePreviews();
         stagingHashes = Array.from(byHash.keys());
 
-        const isTrade = items.some(x => x.screenType === 'trade' || x.action === 'buy' || x.action === 'sell');
+        const isTrade = items.length > 0 && !hasBalance;
         setUpdateMode(isTrade ? 'trade' : 'replace');
         let rows = items.map(x => {
           // 직접 고른 계좌가 먼저이고, 없으면 사진에서 읽은 계좌를 씁니다.
@@ -2314,7 +2438,8 @@
           // 원금이 안 나오는 화면은 평가액에서 손익을 빼서 구합니다.
           if (!isTrade && !cost && evalVal) cost = Math.max(0, evalVal - Math.round(parseNumber(x.pnl)));
           return {
-            account,
+            account, raw: String(x.name ?? '').trim(), image: Number(x.image) || 0,
+            seenAccount: matchAccountHint(x.account),
             action: x.action === 'sell' ? 'sell' : x.action === 'buy' ? 'buy' : 'hold',
             name: normalizeStockName(x.name, account),
             qty: roundQty(parseNumber(x.qty)), cost, eval: evalVal, pnl: parsePnl(x.pnl, cost, evalVal)
@@ -2329,9 +2454,21 @@
         const seen = Array.from(new Set(rows.map(r => r.account).filter(Boolean)));
         const unknown = rows.filter(r => !r.account);
         if (unknown.length) {
-          const guess = seen.length === 1 ? seen[0] : detectBestMatchingAccount(unknown);
-          rows = rows.map(r => (r.account ? r : { ...r, account: guess, name: normalizeStockName(r.name, guess) }));
+          // 여러 계좌 사진이 섞일 수 있어 사진마다 따로 봅니다.
+          const guess = {};
+          Array.from(new Set(unknown.map(r => r.image))).forEach(image => {
+            const group = unknown.filter(r => r.image === image);
+            const mate = image ? rows.find(r => r.image === image && r.account) : null;
+            const found = detectBestMatchingAccount(group);
+            const fits = group.some(r => heldRow(found, normalizeStockName(r.raw, found)));
+            guess[image] = mate ? mate.account : !fits && seen.length === 1 ? seen[0] : found;
+          });
+          rows = rows.map(r => (r.account ? r : { ...r, account: guess[r.image], guessed: true, name: normalizeStockName(r.raw, guess[r.image]) }));
         }
+
+        // 키움은 합계만 관리하므로 종목 줄을 넣지 않습니다. 넣으면 합계와 두 번 세어집니다.
+        const kiwoomCount = rows.filter(r => getAccountType(r.account) === 'kiwoom').length;
+        rows = rows.filter(r => getAccountType(r.account) !== 'kiwoom');
 
         // 수량이 안 나오는 화면은 지난번 수량을 그대로 씁니다.
         if (!isTrade) rows.forEach(r => {
@@ -2342,18 +2479,24 @@
         // 겹쳐 찍힌 화면: 계좌·종목·수량·원금이 같으면 한 번만 셉니다.
         let overlap = 0;
         if (!isTrade) {
-          const keys = new Set();
+          const kept = [];
           rows = rows.filter(r => {
-            const k = [r.account, r.name, r.qty, r.cost].join('|');
-            if (keys.has(k)) { overlap += 1; return false; }
-            keys.add(k);
+            // 시세와 환율 때문에 원금은 조금 다를 수 있어, 수량이 같고 원금이 비슷하면 같은 줄로 봅니다.
+            const k = [r.account, r.name, r.qty].join('|');
+            const twin = kept.find(x => x.k === k && (!x.cost || !r.cost || Math.abs(x.cost - r.cost) <= x.cost * 0.05));
+            if (twin) { overlap += 1; return false; }
+            kept.push({ k, cost: r.cost });
             return true;
           });
+          const m = matchByNumbers(rows);
+          rows = m.rows;
+          overlap += m.overlap;
         }
         stagingRows = rows;
         const accounts = Array.from(new Set(rows.map(r => r.account)));
         stagingMultiAccount = accounts.length > 1;
         missingMode = 'keep';
+        missingPick = {};
 
         const accountOf = raw => (selectedAccount !== '__ALL__' ? selectedAccount : matchAccountHint(raw) || (accounts.length === 1 ? accounts[0] : ''));
         let skipped = 0;
@@ -2371,11 +2514,16 @@
         });
 
         if (!rows.length && !Object.keys(stagingDeposits).length) {
+          if (!Object.keys(realizedRows).length) {
+            showToast(kiwoomCount ? '키움은 계좌에서 「키움 2계좌」를 골라 합계만 적어 주세요.' : '넣을 수 있는 내용을 찾지 못했습니다. 계좌를 고르고 다시 읽어 주세요.', 'error');
+            return;
+          }
           offerRealizedOnly(realizedRows);
           return;
         }
         // 실현손익 화면은 하루 합계라서, 오늘 이미 적은 매도가 있으면 그만큼 빼고 남은 금액만 새 매도에 넣습니다.
         const day = document.getElementById('update-date').value || todayLocal();
+        stagingRealized = realizedRows;
         const selling = new Set(computeStagingDiff().filter(d => d.badge === 'sell').map(d => `${d.account}::${d.name}`));
         Object.keys(realizedRows).filter(k => selling.has(k)).forEach(k => {
           state.history.filter(g => g.date === day).flatMap(g => g.items)
@@ -2385,7 +2533,7 @@
         stagingRealized = realizedRows;
         renderStaging();
         document.getElementById('staging-section').scrollIntoView?.({ behavior: 'smooth' });
-        showToast(`${rows.length}개 종목을 읽었습니다. 숫자를 확인해 주세요.${overlap ? ` 겹친 ${overlap}줄은 뺐습니다.` : ''}${empty ? ` 금액이 안 보이는 ${empty}줄은 뺐습니다.` : ''}${skipped ? ` 계좌를 모르는 ${skipped}건은 넣지 않았습니다.` : ''}`);
+        showToast(`${rows.length}개 종목을 읽었습니다. 숫자를 확인해 주세요.${overlap ? ` 겹친 ${overlap}줄은 뺐습니다.` : ''}${empty ? ` 금액이 안 보이는 ${empty}줄은 뺐습니다.` : ''}${skipped ? ` 계좌를 모르는 ${skipped}건은 넣지 않았습니다.` : ''}${droppedTrades ? ` 잔고 사진이 있어 매매 내역 ${droppedTrades}줄은 뺐습니다. 다른 계좌 것이면 따로 올려 주세요.` : ''}${kiwoomCount ? ' 키움은 계좌에서 「키움 2계좌」를 골라 합계만 적어 주세요.' : ''}`);
       } catch (err) {
         console.error(err);
         showToast(err instanceof SyntaxError ? '사진을 읽은 결과가 깨졌습니다. 다시 눌러 주세요.' : err.message || '사진을 읽는 중 오류가 났습니다.', 'error');
@@ -2397,8 +2545,15 @@
 
     // 실현손익 화면만 올렸을 때: 그날 이미 저장된 매도 내역에 적습니다. 나눠 판 종목은 판 수량만큼 나눕니다.
     function offerRealizedOnly(realizedRows) {
-      const date = document.getElementById('update-date').value || todayLocal();
-      const { plan, notFound } = planSavedRealized(realizedRows, date);
+      let date = document.getElementById('update-date').value || todayLocal();
+      let { plan, notFound } = planSavedRealized(realizedRows, date);
+      if (!plan.length) {
+        // 해외처럼 판 날과 저장한 날이 다를 수 있어, 앞 7일 안의 가장 가까운 매도 내역을 찾아 확인받습니다.
+        const from = new Date(new Date(date + 'T00:00:00Z').getTime() - 7 * 86400000).toISOString().slice(0, 10);
+        const near = state.history.map(g => g.date).filter(d => d < date && d >= from).sort().reverse()
+          .find(d => planSavedRealized(realizedRows, d).plan.length);
+        if (near) { date = near; ({ plan, notFound } = planSavedRealized(realizedRows, near)); }
+      }
       if (!plan.length) {
         showToast(`${date} 매도 내역에서 맞는 종목을 찾지 못했습니다. 잔고를 먼저 올려 주세요.`, 'error');
         return;
@@ -2455,12 +2610,15 @@
       if (!r.name) w.push('종목명이 없습니다');
       if (!Number(r.qty)) w.push('수량이 0입니다');
       if (r.qtyKept) w.push('사진에 수량이 없어 지난번 수량을 넣었습니다');
+      if (needsPick(r)) w.push('기존 종목에서 찾지 못했습니다. 아래에서 골라 주세요');
       if (updateMode === 'trade') {
         if (r.action === 'hold') w.push('매수인지 매도인지 골라 주세요');
         const same = stagingRows.filter(x => ['account', 'action', 'name', 'qty', 'cost'].every(k => x[k] === r[k])).length;
         if (r.name && same > 1) w.push('같은 줄이 또 있습니다. 두 번 거래한 것이 아니면 하나를 지우세요');
         return w;
       }
+      if (stagingRows.some(x => x !== r && x.name && x.account === r.account && x.name === r.name && (x.qty !== r.qty || x.cost !== r.cost))) w.push('같은 종목이 두 줄이고 숫자가 다릅니다. 둘 다 두면 더해집니다. 틀린 줄을 지워 주세요');
+      if (getAccountType(r.account) === 'us' && r.qty > 0 && r.eval > 0 && r.eval / r.qty < 1000) w.push('1주 가격이 너무 작습니다. 달러로 읽었는지 확인해 주세요');
       if (!r.cost || !r.eval) w.push('원금이나 평가액이 0입니다');
       else if (Math.abs(r.pnl - (r.eval - r.cost)) > Math.max(r.cost * 0.03, 1000)) w.push('손익이 평가액-원금과 맞지 않습니다');
       if (prev && prev.qty > 0 && r.qty > 0) {
@@ -2495,7 +2653,7 @@
       const isChanged = r => {
         if (isTrade) return r.action === 'buy' || r.action === 'sell';
         const prev = state.holdings.find(h => h.account === r.account && h.name === r.name);
-        if (!prev) return true;
+        if (!prev || r.autoFrom || r.pickedFrom) return true;
         const qty = stagingRows.filter(x => x.account === r.account && x.name === r.name).reduce((a, x) => a + (Number(x.qty) || 0), 0);
         return roundQty(qty) !== roundQty(prev.qty) || rowWarnings(r).length > 0;
       };
@@ -2505,6 +2663,18 @@
         const w = isTrade && !changed ? [] : rowWarnings(r);
         const html = (() => {
         const open = w.length > 0 || isTrade;
+        const asking = needsPick(r);
+        const fromName = r.autoFrom || r.pickedFrom;
+        const taken = new Set(stagingRows.filter(x => x !== r && x.account === r.account).map(x => x.name));
+        const choices = asking || r.isNew || fromName
+          ? state.holdings.filter(h => h.account === r.account && !taken.has(h.name)).map(h => h.name)
+            .sort((a, b) => nameScore(r.raw || r.name, b) - nameScore(r.raw || r.name, a)) : [];
+        const picker = asking || r.isNew || fromName ? `<label class="block text-[13px] font-extrabold text-[#1F4E78]">${fromName ? `사진 이름 「${escapeHtml(fromName)}」을 기존 「${escapeHtml(r.name)}」으로 맞췄습니다` : r.isNew ? '새로 산 종목으로 저장합니다' : '어느 종목인가요?'}
+          <select onchange="pickStock(${idx}, this.value)" class="field mt-1">
+            ${asking ? '<option value="">눌러서 고르기</option>' : ''}
+            <option value="__NEW__" ${r.isNew ? 'selected' : ''}>새로 산 종목이에요</option>
+            ${choices.map(n => `<option value="${escapeHtml(n)}" ${!asking && !r.isNew && n === r.name ? 'selected' : ''}>기존 종목: ${escapeHtml(n)}</option>`).join('')}
+          </select></label>` : '';
         return `
           <details class="border rounded-xl overflow-hidden ${w.length ? 'border-amber-400 bg-amber-50' : 'border-slate-200 bg-white'}" ${open ? 'open' : ''}>
             <summary class="px-3 py-2.5 flex items-center justify-between gap-2">
@@ -2513,6 +2683,7 @@
             </summary>
             <div class="px-3 pb-3 space-y-2">
               ${w.length ? `<p class="text-[13px] font-bold text-amber-900 leading-relaxed">${escapeHtml(w.join('. '))}.</p>` : ''}
+              ${picker}
               ${stagingMultiAccount ? field(idx, 'account', '계좌', r.account, 'text') : ''}
               ${isTrade ? `<select onchange="updateStagingField(${idx}, 'action', this.value)" class="field">
                 <option value="buy" ${r.action === 'buy' ? 'selected' : ''}>매수</option>
@@ -2552,6 +2723,7 @@
         stagingRows[idx][field] = Math.round(Number(val) || 0);
       }
       if (field === 'action' || field === 'name' || field === 'account') {
+        if (field !== 'action') Object.assign(stagingRows[idx], { isNew: false, autoFrom: undefined, pickedFrom: undefined, raw: field === 'name' ? stagingRows[idx].name : stagingRows[idx].raw });
         if (field !== 'action') stagingRows[idx].name = normalizeStockName(stagingRows[idx].name, stagingRows[idx].account);
         renderStaging();
         return;
@@ -2604,6 +2776,7 @@
       renderImagePreviews();
       document.getElementById('money-apply').checked = true;
       missingMode = 'sell';
+      missingPick = {};
       setUpdateMode('replace');
       document.getElementById('staging-section').classList.add('hidden');
     }
@@ -2699,6 +2872,8 @@
 
     function setMissingMode(mode) {
       missingMode = mode === 'keep' ? 'keep' : 'sell';
+      missingPick = {};
+      if (missingMode === 'keep') missingHoldings().forEach(h => { missingPick[`${h.account}::${h.name}`] = 'keep'; });
       renderStagingDiff();
     }
 
@@ -2706,18 +2881,25 @@
     function renderStagingMissing() {
       const box = document.getElementById('staging-missing');
       if (!box) return;
-      const rows = getStagingValidRows();
-      const accounts = new Set(rows.map(r => r.account));
-      const keys = new Set(rows.map(r => `${r.account}::${r.name}`));
-      const missing = updateMode === 'replace'
-        ? state.holdings.filter(h => accounts.has(h.account) && !keys.has(`${h.account}::${h.name}`))
-        : [];
+      const missing = missingHoldings();
       box.classList.toggle('hidden', !missing.length);
       if (!missing.length) return;
       document.getElementById('missing-text').textContent =
         `지금 보유 중인데 새 표에 없는 종목이 ${missing.length}개입니다: ${missing.map(h => h.name).join(', ')}`;
-      document.getElementById('missing-keep').checked = missingMode === 'keep';
-      document.getElementById('missing-sell').checked = missingMode === 'sell';
+      const soldCount = missing.filter(missingSold).length;
+      document.getElementById('missing-keep').checked = soldCount === 0;
+      document.getElementById('missing-sell').checked = soldCount === missing.length;
+      const unsure = new Set(missingUnsure());
+      document.getElementById('missing-list').innerHTML = missing.map(h => {
+        const key = `${h.account}::${h.name}`;
+        const seen = stagingRealized[key] !== undefined;
+        return `<label class="block font-bold">${escapeHtml(h.name)} ${fmtQty(h.qty)}주${seen ? ' · 실현손익 사진에 있음' : ''}
+          <select data-key="${escapeHtml(key)}" onchange="setMissingPick(this.dataset.key, this.value)" class="field mt-1">
+            ${unsure.has(h) ? '<option value="">눌러서 고르기</option>' : ''}
+            <option value="keep" ${!unsure.has(h) && !missingSold(h) ? 'selected' : ''}>아직 갖고 있음</option>
+            <option value="sell" ${!unsure.has(h) && missingSold(h) ? 'selected' : ''}>모두 팔았음</option>
+          </select></label>`;
+      }).join('');
     }
 
     // 실현손익·예수금 확인 칸
@@ -2926,7 +3108,7 @@
               memo: `${account} 신규 진입`
             });
           } else if (p && !n) {
-            if (missingMode === 'keep') return;
+            if (!missingSold(p)) return;
             diffs.push({
               id: 'h-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
               account,
@@ -2991,7 +3173,18 @@
           </div>`
         : '';
 
-      const misplaced = misplacedNew(diffs);
+      const asking = new Set(stagingRows.filter(needsPick).map(r => `${r.account}::${r.name}`));
+      const better = betterAccount();
+      const wrongSeen = Array.from(new Set(stagingRows.filter(r => r.seenAccount && r.seenAccount !== r.account).map(r => r.seenAccount)));
+      const alertBox = html => `<div class="mb-2 px-3 py-2 rounded-lg bg-red-50 border border-red-300 text-red-700 text-[13px] font-bold leading-relaxed">${html}</div>`;
+      const switchBtn = a => `<button type="button" data-account="${escapeHtml(a)}" onclick="changeStagingAccount(this.dataset.account)" class="block w-full mt-2 py-2.5 rounded-xl bg-red-600 text-white text-[14px] font-extrabold">${escapeHtml(a)}(으)로 바꾸기</button>`;
+      const target = better || (!stagingMultiAccount && wrongSeen.length === 1 ? wrongSeen[0] : '');
+      const emptyAccounts = comparedAccounts.filter(a => !state.holdings.some(h => h.account === a) && stagingRows.some(r => r.account === a && needsPick(r)));
+      const checkHtml = (target ? alertBox(`이 사진은 「${escapeHtml(target)}」 계좌로 보입니다. 지금은 「${escapeHtml(comparedLabel)}」에 넣으려고 합니다.${switchBtn(target)}`) : '')
+        + (!state.holdings.length ? alertBox('이 창에는 기존 자료가 없어 모든 종목이 새 종목으로 보입니다. 저장하지 말고 설정에서 연동하거나 자료를 먼저 불러와 주세요.')
+          : emptyAccounts.map(a => alertBox(`「${escapeHtml(a)}」에는 저장된 종목이 하나도 없습니다. 계좌를 잘못 골랐는지 확인해 주세요.<button type="button" data-account="${escapeHtml(a)}" onclick="markAllNew(this.dataset.account)" class="block w-full mt-2 py-2.5 rounded-xl bg-white border border-red-300 text-red-700 text-[14px] font-extrabold">처음 넣는 계좌예요</button>`)).join(''))
+        + (asking.size && state.holdings.length && !emptyAccounts.length ? alertBox(`기존 종목인지 확인할 줄이 ${asking.size}개 있습니다. 위의 ⚠️ 종목에서 「기존 종목」이나 「새로 산 종목」을 골라 주세요. 고르기 전에는 저장되지 않습니다.`) : '');
+      const misplaced = better ? [] : misplacedNew(diffs);
       const misplacedHtml = misplaced.length
         ? `<div class="mb-2 px-3 py-2 rounded-lg bg-red-50 border border-red-300 text-red-700 text-[13px] font-bold leading-relaxed">
             ${escapeHtml(misplaced.map(m => m.name).join(', '))}은(는) 이미 「${escapeHtml(misplaced[0].account)}」에 있는 종목입니다. 저장하지 말고 위의 반영 계좌를 「${escapeHtml(misplaced[0].account)}」로 바꿔 주세요.
@@ -2999,18 +3192,19 @@
         : '';
 
       const news = diffs.filter(d => d.badge === 'new' && state.holdings.some(h => h.account === d.account));
-      const newHtml = updateMode === 'replace' && news.length >= 3 && !misplaced.length
+      const newHtml = updateMode === 'replace' && news.length >= 3 && !misplaced.length && !asking.size
         ? `<div class="mb-2 px-3 py-2 rounded-lg bg-red-50 border border-red-300 text-red-700 text-[13px] font-bold leading-relaxed">신규가 ${news.length}개입니다. 전부터 갖고 있던 종목이면 저장하지 말고 종목 이름과 반영 계좌를 확인해 주세요.</div>`
         : '';
-      el.innerHTML = misplacedHtml + newHtml + warningHtml + diffs.map(d => {
-        const badgeClass = d.badge === 'new' ? 'badge-new' : d.badge === 'add' ? 'badge-add' : 'badge-sell';
+      el.innerHTML = checkHtml + misplacedHtml + newHtml + warningHtml + diffs.map(d => {
+        const unsure = d.badge !== 'add' && asking.has(`${d.account}::${d.name}`);
+        const badgeClass = unsure ? 'bg-amber-200 text-amber-900' : d.badge === 'new' ? 'badge-new' : d.badge === 'add' ? 'badge-add' : 'badge-sell';
         const acctTag = d.account
           ? `<span class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 text-[11px] font-bold whitespace-nowrap">${escapeHtml(d.account)}</span>`
           : '';
         return `
           <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 bg-white px-3 py-1.5 rounded-lg border border-slate-200/80">
             <div class="flex flex-wrap items-center gap-1.5 min-w-0">
-              <span class="${badgeClass} px-2 py-0.5 rounded text-xs font-extrabold whitespace-nowrap">${getShortBadgeLabel(d.badge)}</span>
+              <span class="${badgeClass} px-2 py-0.5 rounded text-xs font-extrabold whitespace-nowrap">${unsure ? '확인 필요' : getShortBadgeLabel(d.badge)}</span>
               ${acctTag}
               <span class="font-extrabold text-slate-800 break-words">${escapeHtml(d.name)}</span>
               <span class="text-slate-500 font-bold whitespace-nowrap">${d.qtyText}</span>
@@ -3053,6 +3247,23 @@
         return;
       }
 
+      if (!state.holdings.length && stagingRows.some(needsPick)) {
+        showToast('이 창에는 기존 자료가 없습니다. 연동하거나 자료를 먼저 불러와 주세요.', 'error');
+        return;
+      }
+      const asking = stagingRows.filter(needsPick);
+      if (asking.length) {
+        showToast(`기존 종목인지 새 종목인지 골라 주세요: ${asking.map(r => r.name).join(', ')}`, 'error');
+        document.getElementById('staging-list').scrollIntoView?.({ behavior: 'smooth' });
+        return;
+      }
+      const unsure = missingUnsure();
+      if (unsure.length) {
+        showToast(`팔았는지 골라 주세요: ${unsure.map(h => h.name).join(', ')}`, 'error');
+        document.getElementById('staging-missing').scrollIntoView?.({ behavior: 'smooth' });
+        return;
+      }
+
       const diffs = computeStagingDiff();
       const committedMode = updateMode;
       const applyMoney = document.getElementById('money-apply').checked;
@@ -3073,6 +3284,16 @@
       if (state.lastUpdated && dateVal < state.lastUpdated) asks.push(`고른 날짜(${dateVal})가 마지막 저장(${state.lastUpdated})보다 앞입니다. 지금 잔고가 옛날 자료로 바뀝니다.`);
       if (updateMode === 'trade' && accounts.some(a => state.acctUpdated[a] === dateVal)) asks.push('같은 날 이 계좌의 잔고 화면을 이미 올렸습니다. 매매가 두 번 반영될 수 있습니다.');
       if (updateMode === 'trade' && state.uploads.includes(sig)) asks.push('똑같은 매매 내역을 이미 저장했습니다.');
+      const other = betterAccount() || stagingRows.map(r => r.seenAccount).find((a, i) => a && a !== stagingRows[i].account);
+      if (other) asks.push(`사진은 「${other}」 계좌로 보이는데 「${accounts.join(', ')}」에 저장합니다.`);
+      if (stagingRows.some(r => r.guessed)) asks.push(`사진에 계좌 이름이 없어 추정했습니다: ${Array.from(new Set(stagingRows.filter(r => r.guessed).map(r => r.account))).join(', ')}`);
+      const doubtful = updateMode === 'replace' ? stagingRows.filter(r => rowWarnings({ ...r, qtyKept: false }).length).map(r => r.name) : [];
+      if (doubtful.length) asks.push(`숫자 확인 표시(⚠️)가 남아 있습니다: ${Array.from(new Set(doubtful)).join(', ')}`);
+      if (applyMoney) {
+        const left = Object.fromEntries(Object.entries(stagingRealized).filter(([k]) => !stagingSells.some(x => x.key === k)));
+        const { notFound } = planSavedRealized(left, dateVal);
+        if (notFound.length) asks.push(`실현손익 사진의 ${notFound.join(', ')}은(는) 판 내역을 찾지 못해 넣지 않습니다.`);
+      }
       if (asks.length && force !== true) {
         openConfirmModal('한 번 더 확인해 주세요', asks.join('\n\n') + '\n\n그래도 저장할까요?', () => commitStagingUpdate(true));
         return;
@@ -3089,6 +3310,7 @@
         d.estimated = s.estimated;
         d.counted = applyMoney && !s.pension;
       });
+      stagingRows.forEach(r => { const from = r.autoFrom || r.pickedFrom; if (from && from !== r.name) (state.aliases = state.aliases || {})[aliasKey(r.account, from)] = r.name; });
       state.uploads = state.uploads.concat(stagingHashes, updateMode === 'trade' ? [sig] : []).slice(-400);
       if (updateMode === 'replace') accounts.forEach(a => { state.acctUpdated[a] = dateVal; });
       if (applyMoney) {
@@ -3118,7 +3340,7 @@
         const targetSet = new Set(targetAccounts);
         const newKeys = new Set(validRows.map(r => `${r.account}::${r.name}`));
         state.holdings = state.holdings.filter(h =>
-          !targetSet.has(h.account) || (missingMode === 'keep' && !newKeys.has(`${h.account}::${h.name}`)));
+          !targetSet.has(h.account) || (!newKeys.has(`${h.account}::${h.name}`) && !missingSold(h)));
 
         const mergedEntries = {};
         validRows.forEach(r => {
@@ -3509,7 +3731,7 @@
     // 글을 쓰거나 창을 열어 둔 동안에는 화면의 자료를 바꾸지 않습니다.
     function syncUserBusy() {
       const el = document.activeElement;
-      return Boolean((el && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)) || ['settings-modal', 'confirm-modal'].some(id => !document.getElementById(id).classList.contains('hidden')));
+      return Boolean(stagingRows.length || (el && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)) || ['settings-modal', 'confirm-modal'].some(id => !document.getElementById(id).classList.contains('hidden')));
     }
     async function syncPush(m) {
       const rev = syncRandom();
