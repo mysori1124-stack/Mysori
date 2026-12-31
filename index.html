@@ -278,6 +278,13 @@
     <section id="tab-history" class="tab-section hidden space-y-4">
       <div id="realized-summary" class="bg-white p-4 rounded-2xl shadow-sm border border-slate-200/80 tabular-nums"></div>
 
+      <div class="bg-white p-4 rounded-2xl shadow-sm border border-slate-200/80 space-y-2.5">
+        <h3 class="text-[15px] font-extrabold text-slate-800">실현손익 사진 넣기</h3>
+        <p class="text-[13px] text-slate-500 leading-relaxed">증권사 실현손익 화면을 <b>판 날짜만 조회해서</b> 캡처해 올리면, 읽어서 아래 매도 줄에 적습니다. 저장하기 전에 한 번 보여 드립니다.</p>
+        <input id="realized-photo" type="file" accept="image/*" multiple onchange="readRealizedPhotos(this)" class="hidden" />
+        <button id="realized-photo-btn" type="button" onclick="document.getElementById('realized-photo').click()" class="w-full px-4 py-3 rounded-xl bg-[#1F4E78] text-white text-[15px] font-extrabold">사진 고르기</button>
+      </div>
+
       <div class="grid grid-cols-3 gap-1 bg-slate-200/70 p-1 rounded-xl">
         <button onclick="setStoryView('trade')" data-story="trade" class="story-btn">매매 내역</button>
         <button onclick="setStoryView('daily')" data-story="daily" class="story-btn">날짜별 잔액</button>
@@ -505,6 +512,11 @@
           <input id="input-pension-period" type="text" maxlength="30" placeholder="기간 (예: 25.12.29~26.12.30)" class="w-full border border-slate-300 focus:border-[#1F4E78] focus:outline-none rounded-xl px-3.5 py-2.5 mb-1.5 text-[16px] font-bold text-slate-900" />
           <input id="input-realized-pension" type="text" inputmode="numeric" oninput="formatMoneyInput(this, true)" class="w-full border border-slate-300 focus:border-[#1F4E78] focus:outline-none rounded-xl px-3.5 py-2.5 text-[16px] sm:text-[17px] font-extrabold text-slate-900 text-right tabular-nums" />
         </div>
+        <div>
+          <label class="block text-[14px] font-bold text-slate-700 mb-1.5">연금 현금성 자금 (원)</label>
+          <input id="input-pension-cash" type="text" inputmode="numeric" oninput="formatMoneyInput(this, false)" class="w-full border border-slate-300 focus:border-[#1F4E78] focus:outline-none rounded-xl px-3.5 py-2.5 text-[16px] sm:text-[17px] font-extrabold text-slate-900 text-right tabular-nums" />
+          <p class="mt-1 text-[12.5px] text-slate-500 leading-relaxed">퇴직연금에서 ETF를 뺀 나머지 돈입니다. 연금에서 ETF를 사고팔면 이 금액도 고쳐 주세요.</p>
+        </div>
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
             <label class="block text-[14px] font-bold text-slate-700 mb-1.5">대출 (원)</label>
@@ -567,6 +579,7 @@
         debtGimcheon: 0,
         cashSavings: 0,
         cashDeposit: 0,
+        pensionCash: 0, // 퇴직연금 안의 현금성 자금
       },
       holdings: [],
       history: [],
@@ -647,7 +660,7 @@
         date,
         cost: total(['kr', 'us', 'pension'], 'cost'),
         stock: total(['kr', 'us'], 'eval'),
-        pension: total(['pension'], 'eval'),
+        pension: total(['pension'], 'eval') + (Number(s.settings.pensionCash) || 0),
         kiwoom: total(['kiwoom'], 'eval'),
         cash: Number(s.settings.cashDeposit) || 0
       };
@@ -855,7 +868,7 @@
       '알파벳C': 'GOOG', 'ALPHABETC': 'GOOG',
       '인텔': 'INTC', 'INTEL': 'INTC',
       '메타': 'META', '메타플랫폼스': 'META', '메타플랫폼': 'META', 'METAPLATFORMS': 'META',
-      '마벨테크놀로지': 'MRVL', '마벨테크놀로지그룹': 'MRVL', '마벨': 'MRVL', 'MARVELLTECHNOLOGY': 'MRVL', 'MARVELL': 'MRVL',
+      '마벨테크놀로지': 'MRVL', '마벨테크놀로지그룹': 'MRVL', '마벨': 'MRVL', '마벨테크': 'MRVL', '마벨테크놀러지': 'MRVL', '마블테크놀로지': 'MRVL', '마블테크놀러지': 'MRVL', 'MARVELLTECHNOLOGYGROUP': 'MRVL', 'MARVELLTECH': 'MRVL', 'MARVELLTECHNOLOGY': 'MRVL', 'MARVELL': 'MRVL',
       '마이크로소프트': 'MSFT', 'MICROSOFT': 'MSFT',
       '엔비디아': 'NVDA', 'NVIDIA': 'NVDA',
       '스페이스X': 'SPCX', '스페이스엑스': 'SPCX', 'SPACEX': 'SPCX',
@@ -866,7 +879,9 @@
       '팔란티어': 'PLTR', '팔란티어테크놀로지스': 'PLTR', 'PALANTIR': 'PLTR', 'PALANTIRTECHNOLOGIES': 'PLTR',
       '퀄컴': 'QCOM', 'QUALCOMM': 'QCOM',
       '오라클': 'ORCL', 'ORACLE': 'ORCL',
-      '마이크론': 'MU', '마이크론테크놀로지': 'MU', 'MICRONTECHNOLOGY': 'MU'
+      '마이크론': 'MU', '마이크론테크놀로지': 'MU', 'MICRONTECHNOLOGY': 'MU',
+      // 앞으로 살 수 있는 주요 종목
+      '에이엠디': 'AMD', '어드밴스드마이크로디바이시스': 'AMD', 'ADVANCEDMICRODEVICES': 'AMD', 'TSMC': 'TSM', '타이완반도체': 'TSM', '대만반도체': 'TSM', 'TAIWANSEMICONDUCTOR': 'TSM', '에이에스엠엘': 'ASML', 'ASML': 'ASML', '어플라이드머티어리얼즈': 'AMAT', '어플라이드머티리얼즈': 'AMAT', 'APPLIEDMATERIALS': 'AMAT', '램리서치': 'LRCX', 'LAMRESEARCH': 'LRCX', 'KLA': 'KLAC', '텍사스인스트루먼트': 'TXN', '텍사스인스트루먼츠': 'TXN', 'TEXASINSTRUMENTS': 'TXN', '슈퍼마이크로컴퓨터': 'SMCI', '슈퍼마이크로': 'SMCI', 'SUPERMICROCOMPUTER': 'SMCI', '델테크놀로지스': 'DELL', '델': 'DELL', 'DELLTECHNOLOGIES': 'DELL', '버티브': 'VRT', 'VERTIV': 'VRT', '아리스타네트웍스': 'ANET', 'ARISTANETWORKS': 'ANET', '샌디스크': 'SNDK', 'SANDISK': 'SNDK', '웨스턴디지털': 'WDC', 'WESTERNDIGITAL': 'WDC', '씨게이트테크놀로지': 'STX', 'SEAGATETECHNOLOGY': 'STX', '세일즈포스': 'CRM', 'SALESFORCE': 'CRM', '어도비': 'ADBE', 'ADOBE': 'ADBE', '서비스나우': 'NOW', 'SERVICENOW': 'NOW', '스노우플레이크': 'SNOW', 'SNOWFLAKE': 'SNOW', '팔로알토네트웍스': 'PANW', '팔로알토': 'PANW', 'PALOALTONETWORKS': 'PANW', '지스케일러': 'ZS', 'ZSCALER': 'ZS', '클라우드플레어': 'NET', 'CLOUDFLARE': 'NET', '데이터독': 'DDOG', 'DATADOG': 'DDOG', '코인베이스': 'COIN', '코인베이스글로벌': 'COIN', 'COINBASE': 'COIN', 'COINBASEGLOBAL': 'COIN', '로빈후드': 'HOOD', '로빈후드마켓츠': 'HOOD', 'ROBINHOODMARKETS': 'HOOD', '마이크로스트래티지': 'MSTR', '스트래티지': 'MSTR', 'MICROSTRATEGY': 'MSTR', '서클인터넷': 'CRCL', '서클인터넷그룹': 'CRCL', 'CIRCLEINTERNET': 'CRCL', 'CIRCLEINTERNETGROUP': 'CRCL', '코어위브': 'CRWV', 'COREWEAVE': 'CRWV', '네비우스': 'NBIS', '네비우스그룹': 'NBIS', 'NEBIUS': 'NBIS', 'NEBIUSGROUP': 'NBIS', '아이렌': 'IREN', '아이리스에너지': 'IREN', 'IREN': 'IREN', '오클로': 'OKLO', 'OKLO': 'OKLO', '뉴스케일파워': 'SMR', '뉴스케일': 'SMR', 'NUSCALEPOWER': 'SMR', '콘스텔레이션에너지': 'CEG', 'CONSTELLATIONENERGY': 'CEG', '비스트라': 'VST', '비스트라에너지': 'VST', 'VISTRA': 'VST', 'GE버노바': 'GEV', '지이버노바': 'GEV', 'GEVERNOVA': 'GEV', '로켓랩': 'RKLB', '로켓랩USA': 'RKLB', 'ROCKETLAB': 'RKLB', '리게티컴퓨팅': 'RGTI', '리게티': 'RGTI', 'RIGETTICOMPUTING': 'RGTI', '디웨이브퀀텀': 'QBTS', 'DWAVEQUANTUM': 'QBTS', '일라이릴리': 'LLY', 'ELILILLY': 'LLY', '노보노디스크': 'NVO', 'NOVONORDISK': 'NVO', '유나이티드헬스': 'UNH', '유나이티드헬스그룹': 'UNH', 'UNITEDHEALTHGROUP': 'UNH', '코스트코': 'COST', '코스트코홀세일': 'COST', 'COSTCOWHOLESALE': 'COST', '월마트': 'WMT', 'WALMART': 'WMT', '코카콜라': 'KO', 'COCACOLA': 'KO', '스타벅스': 'SBUX', 'STARBUCKS': 'SBUX', '나이키': 'NKE', 'NIKE': 'NKE', '월트디즈니': 'DIS', '디즈니': 'DIS', 'WALTDISNEY': 'DIS', '비자': 'V', 'VISA': 'V', '마스터카드': 'MA', 'MASTERCARD': 'MA', 'JP모간체이스': 'JPM', 'JP모건체이스': 'JPM', 'JPMORGANCHASE': 'JPM', '우버': 'UBER', '우버테크놀로지스': 'UBER', 'UBERTECHNOLOGIES': 'UBER', '리비안': 'RIVN', '리비안오토모티브': 'RIVN', 'RIVIANAUTOMOTIVE': 'RIVN', '루시드': 'LCID', '루시드그룹': 'LCID', 'LUCIDGROUP': 'LCID', '보잉': 'BA', 'BOEING': 'BA', '록히드마틴': 'LMT', 'LOCKHEEDMARTIN': 'LMT'
     };
 
     function lookupUsTicker(raw) {
@@ -1214,6 +1229,7 @@
       const change = snapshotChange(state.snapshots.length - 1);
       const day = daySummary(today);
       const left = pendingAccounts(today);
+      const pensionCash = Number(state.settings.pensionCash) || 0;
       const row = (label, value, cls = '') => `<div class="flex justify-between gap-2"><span class="text-blue-200">${label}</span><span class="font-extrabold ${cls}">${value}</span></div>`;
       hero.innerHTML = `
         <div>
@@ -1224,12 +1240,14 @@
             : '다음 날 올리면 늘고 준 금액이 나옵니다.'}</div>
         </div>
         <div class="bg-white/10 rounded-xl p-3 space-y-1.5 text-[13.5px]">
-          ${row('예수금', fmtKRW(now.cash))}
+          ${state.includePension ? row('주식 평가액', fmtKRW(now.stock)) : ''}
+          ${row('증권사 예수금', fmtKRW(now.cash))}
+          ${state.includePension ? row('연금 ETF 평가액', fmtKRW(now.pension - pensionCash)) + row('연금 현금성 자금', pensionCash ? fmtKRW(pensionCash) : '<button onclick="openSettingsModal()" class="underline">아직 없음 · 넣기</button>') : ''}
           ${row('오늘 실현손익', day.sells ? realizedText(day) : '매도 없음')}
           ${row('오늘 안 올린 계좌', left.length ? escapeHtml(left.join(', ')) : '모두 올렸습니다', 'text-right')}
         </div>
         <button onclick="switchTab('update')" class="w-full py-3 rounded-xl bg-white text-[#1F4E78] text-[15.5px] font-extrabold">오늘 잔고 올리기</button>
-        ${state.holdings.some(h => h.type === 'pension') ? `<button onclick="setIncludePension(${!state.includePension})" class="w-full text-[13px] font-bold text-blue-200 underline">${state.includePension ? '연금 잔액을 합계에서 빼기' : '연금 잔액은 뺐습니다 · 넣어서 보기'}</button>` : ''}`;
+        ${now.pension ? `<button onclick="setIncludePension(${!state.includePension})" class="w-full text-[13px] font-bold text-blue-200 underline">${state.includePension ? `연금 ${fmtKRW(now.pension)} 합계에서 빼기` : `퇴직연금 ${fmtKRW(now.pension)}은 뺐습니다 · 넣어서 보기`}</button>` : ''}`;
     }
 
     function setHoldingsFilter(filter) {
@@ -1540,7 +1558,7 @@
                         <span class="text-[13.5px] font-extrabold whitespace-nowrap ${colorClass(item.amountDiff)}">${fmtKRW(item.amountDiff, true)}</span>
                       </div>
                       ${isSell ? `<div class="mt-1 flex justify-end items-baseline gap-1.5 text-[13px] font-bold"><span class="text-slate-500">실현손익</span>
-                        <span class="font-extrabold ${known ? colorClass(item.realized) : 'text-amber-700'}">${known ? fmtKRW(item.realized, true) : '눌러서 입력'}</span>
+                        <span class="font-extrabold ${known ? colorClass(item.realized) : 'text-amber-700'}">${known ? fmtKRW(item.realized, true) : '사진으로 넣거나 눌러서 입력'}</span>
                         ${known && item.estimated ? '<span class="px-1 rounded bg-amber-100 text-amber-800 text-[11px]">추정</span>' : ''}</div>` : ''}
                     </div>
                     <div id="${detailId}" class="hidden px-4 pb-3 pt-2 bg-slate-50 border-t border-slate-100 space-y-2">
@@ -2341,6 +2359,107 @@
         });
     }
 
+    // 매매 스토리의 사진 칸: 실현손익 화면을 읽어 날짜에 상관없이 맞는 매도 줄에 적습니다.
+    async function readRealizedPhotos(input) {
+      const files = Array.from(input.files || []);
+      input.value = '';
+      if (!files.length) return;
+      if (!(localStorage.getItem('gemini_api_key') || '').trim()) {
+        switchTab('update');
+        toggleApiKeyBox(true);
+        showToast('먼저 제미나이 API 키를 저장해 주세요.', 'error');
+        return;
+      }
+      const btn = document.getElementById('realized-photo-btn');
+      btn.disabled = true;
+      btn.textContent = '읽는 중...';
+      try {
+        const parts = [{ text: `당신은 한국 증권사 앱의 실현손익 화면에서 숫자를 정확히 옮기는 전문가입니다.
+아래 모양의 JSON 객체 하나로만 응답하세요.
+{"realized": [{"account": "화면에 보이는 계좌명 또는 빈 글자", "name": "종목명 또는 해외 티커", "date": "그 줄의 매도일 YYYY-MM-DD 또는 빈 글자", "amount": 실현손익(원)}]}
+규칙:
+1. 종목별 실현손익만 적으세요. 합계 행, 평가손익, 수익률, 매도금액은 넣지 마세요.
+2. 손실은 반드시 음수로 적으세요. 파란색, ▼, 괄호, - 표시는 손실입니다.
+3. 원화와 달러가 함께 있으면 원화를 적으세요. 원화가 없으면 그 줄은 빼세요.
+4. 여러 장에 겹쳐 찍힌 같은 줄은 한 번만 적으세요.
+5. 날짜와 계좌가 안 보이면 추측하지 말고 빈 글자로 두세요.` }];
+        for (const f of files) parts.push(await imagePart(f));
+        const answer = await askGemini(parts);
+        const list = (Array.isArray(answer.realized) ? answer.realized : []).filter(x => x && x.name && /[0-9]/.test(String(x.amount)));
+        if (!list.length) {
+          showToast('사진에서 실현손익을 찾지 못했습니다.', 'error');
+          return;
+        }
+        planRealizedFromPhotos(list);
+      } catch (err) {
+        console.error(err);
+        showToast(err instanceof SyntaxError ? '사진을 읽은 결과가 깨졌습니다. 다시 올려 주세요.' : err.message || '사진을 읽는 중 오류가 났습니다.', 'error');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = '사진 고르기';
+      }
+    }
+
+    function planRealizedFromPhotos(list) {
+      const sells = state.history.flatMap(g => g.items.filter(it => it.badge === 'sell').map(it => ({ it, date: g.date })));
+      const groups = new Map();
+      const skipped = [];
+      const day = d => Date.parse(d) / 86400000;
+      list.forEach(x => {
+        const account = matchAccountHint(x.account);
+        const names = [String(x.name).trim(), normalizeStockName(x.name, account || '삼성 해외01')];
+        let hits = sells.filter(s => names.includes(s.it.name) && (!account || !s.it.account || s.it.account === account));
+        const date = /^\d{4}-\d{2}-\d{2}$/.test(x.date || '') ? x.date : '';
+        if (date) {
+          // 앱에 저장한 날은 실제 판 날보다 며칠 뒤일 수 있어 가장 가까운 날을 씁니다.
+          hits = hits.filter(s => Math.abs(day(s.date) - day(date)) <= 3);
+          hits.sort((a, b) => Math.abs(day(a.date) - day(date)) - Math.abs(day(b.date) - day(date)));
+        } else {
+          // 날짜가 없으면 아직 확정하지 않은 매도 가운데 가장 최근 날을 씁니다.
+          const open = hits.filter(s => s.it.realized === undefined || s.it.estimated);
+          if (open.length) hits = open;
+          hits.sort((a, b) => b.date.localeCompare(a.date));
+        }
+        if (hits.length) hits = hits.filter(s => s.date === hits[0].date);
+        if (!hits.length) { skipped.push(`${x.name} (맞는 매도 줄 없음)`); return; }
+        if (new Set(hits.map(s => s.it.account || '')).size > 1) { skipped.push(`${x.name} (어느 계좌인지 모름)`); return; }
+        const key = hits.map(s => s.it.id).join(',');
+        const g = groups.get(key) || { hits, amount: 0 };
+        g.amount += Math.round(parseNumber(x.amount));
+        groups.set(key, g);
+      });
+
+      const plan = [];
+      groups.forEach(({ hits, amount }) => {
+        const sold = hits.map(s => {
+          const [a, b] = s.it.qtyText.replace(/주|,/g, '').split('→').map(Number);
+          return Math.max(0, a - b) || 0;
+        });
+        const all = sold.reduce((a, b) => a + b, 0);
+        let rest = amount;
+        hits.forEach((s, i) => {
+          const part = i === hits.length - 1 ? rest : Math.round(all ? amount * sold[i] / all : amount / hits.length);
+          rest -= part;
+          plan.push({ ...s, part });
+        });
+      });
+      if (!plan.length) {
+        showToast(`적을 수 있는 매도 줄이 없습니다. 잔고를 먼저 저장해 주세요. ${skipped.join(', ')}`, 'error');
+        return;
+      }
+      openConfirmModal('실현손익 적기',
+        plan.map(p => `${p.date} ${p.it.name} ${p.it.qtyText}\n  ${p.it.realized === undefined ? '' : fmtKRW(p.it.realized, true) + ' → '}${fmtKRW(p.part, true)}`).join('\n')
+        + (skipped.length ? `\n\n적지 않은 것: ${skipped.join(', ')}` : '')
+        + (plan.some(p => !p.it.counted) ? '\n\n예전 내역은 기록만 하고 전체 실현손익은 바꾸지 않습니다.' : '')
+        + '\n\n이대로 적을까요?', () => {
+          saveUndo();
+          plan.forEach(p => setItemRealized(p.it, p.part));
+          saveState();
+          renderAll();
+          showToast('실현손익을 적었습니다.');
+        });
+    }
+
     // 잘못 읽었을 가능성이 있는 줄을 찾습니다.
     function rowWarnings(r) {
       const w = [];
@@ -2384,8 +2503,19 @@
       const field = (idx, key, label, value, type = 'number') => `
         <label class="block text-[12px] font-bold text-slate-500">${label}
           <input type="${type}" ${type === 'number' ? 'step="any"' : ''} value="${escapeHtml(value)}" onchange="updateStagingField(${idx}, '${key}', this.value)" class="field mt-0.5 ${type === 'number' ? 'text-right' : ''}" /></label>`;
-      document.getElementById('staging-list').innerHTML = stagingRows.map((r, idx) => {
-        const w = rowWarnings(r);
+      // 새로 샀거나 더 샀거나 판 종목, 확인이 필요한 줄만 보여 주고 나머지는 접어 둡니다.
+      const isChanged = r => {
+        if (isTrade) return r.action === 'buy' || r.action === 'sell';
+        const prev = state.holdings.find(h => h.account === r.account && h.name === r.name);
+        if (!prev) return true;
+        const qty = stagingRows.filter(x => x.account === r.account && x.name === r.name).reduce((a, x) => a + (Number(x.qty) || 0), 0);
+        return roundQty(qty) !== roundQty(prev.qty) || rowWarnings(r).length > 0;
+      };
+      const shown = [], folded = [];
+      stagingRows.forEach((r, idx) => {
+        const changed = isChanged(r);
+        const w = isTrade && !changed ? [] : rowWarnings(r);
+        const html = (() => {
         const open = w.length > 0 || isTrade;
         return `
           <details class="border rounded-xl overflow-hidden ${w.length ? 'border-amber-400 bg-amber-50' : 'border-slate-200 bg-white'}" ${open ? 'open' : ''}>
@@ -2409,7 +2539,17 @@
               <button onclick="removeStagingRow(${idx})" class="text-[13px] font-bold text-red-600">이 줄 지우기</button>
             </div>
           </details>`;
-      }).join('');
+        })();
+        (changed ? shown : folded).push(html);
+      });
+      const emptyNote = isTrade
+        ? '이번에 읽은 사진에는 매수·매도 내역이 없습니다. 잔고 화면을 올리셨다면 위의 「잔고 화면」을 눌러 주세요.'
+        : '새로 사거나 판 종목이 없습니다.';
+      document.getElementById('staging-list').innerHTML =
+        (shown.length ? shown.join('') : stagingRows.length ? `<p class="text-[13px] font-bold text-slate-600 leading-relaxed">${emptyNote}</p>` : '')
+        + (folded.length ? `<details class="rounded-xl border border-slate-200 bg-slate-50">
+            <summary class="px-3 py-2.5 text-[13px] font-bold text-slate-500">${isTrade ? '매매가 아닌 줄' : '변동 없는 종목'} ${folded.length}개 (눌러서 보기)</summary>
+            <div class="px-2 pb-2 space-y-2">${folded.join('')}</div></details>` : '');
 
       renderStagingDiff();
     }
@@ -2822,6 +2962,15 @@
       return diffs;
     }
 
+    // 신규로 잡혔지만 다른 계좌에 이미 있는 해외 종목 (반영 계좌를 잘못 골랐을 때)
+    function misplacedNew(diffs) {
+      return diffs.filter(d => d.badge === 'new' && getAccountType(d.account) !== 'us').map(d => {
+        const ticker = normalizeStockName(d.name, '삼성 해외01');
+        const owner = state.holdings.find(h => h.type === 'us' && h.name === ticker);
+        return owner ? { name: d.name, account: owner.account } : null;
+      }).filter(Boolean);
+    }
+
     function renderStagingDiff() {
       const diffs = computeStagingDiff();
       renderStagingMissing();
@@ -2831,7 +2980,7 @@
       const comparedLabel = comparedAccounts.length ? comparedAccounts.join(', ') : '-';
 
       if (!diffs.length && updateMode === 'trade') {
-        el.innerHTML = '<div class="text-slate-600 leading-relaxed">반영할 매수·매도가 없습니다. 잔고표라면 「전체 잔고 덮어쓰기」를 누르고, 매매내역이라면 구분 칸에서 매수나 매도를 골라 주세요.</div>';
+        el.innerHTML = '<div class="text-slate-600 leading-relaxed">반영할 매수·매도가 없습니다. 잔고표라면 「잔고 화면」을 누르고, 매매내역이라면 구분 칸에서 매수나 매도를 골라 주세요.</div>';
         return;
       }
 
@@ -2848,7 +2997,14 @@
           </div>`
         : '';
 
-      el.innerHTML = warningHtml + diffs.map(d => {
+      const misplaced = misplacedNew(diffs);
+      const misplacedHtml = misplaced.length
+        ? `<div class="mb-2 px-3 py-2 rounded-lg bg-red-50 border border-red-300 text-red-700 text-[13px] font-bold leading-relaxed">
+            ${escapeHtml(misplaced.map(m => m.name).join(', '))}은(는) 이미 「${escapeHtml(misplaced[0].account)}」에 있는 종목입니다. 저장하지 말고 위의 반영 계좌를 「${escapeHtml(misplaced[0].account)}」로 바꿔 주세요.
+          </div>`
+        : '';
+
+      el.innerHTML = misplacedHtml + warningHtml + diffs.map(d => {
         const badgeClass = d.badge === 'new' ? 'badge-new' : d.badge === 'add' ? 'badge-add' : 'badge-sell';
         const acctTag = d.account
           ? `<span class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 text-[11px] font-bold whitespace-nowrap">${escapeHtml(d.account)}</span>`
@@ -3033,6 +3189,7 @@
       document.getElementById('input-realized-stock').value = fmtNum(s.realizedStock);
       document.getElementById('input-realized-pension').value = fmtNum(s.realizedPension);
       document.getElementById('input-pension-period').value = state.pensionPeriod || '';
+      document.getElementById('input-pension-cash').value = fmtNum(s.pensionCash);
       document.getElementById('input-debt-loan').value = fmtNum(s.debtLoan);
       document.getElementById('input-debt-gimcheon').value = fmtNum(s.debtGimcheon);
       document.getElementById('input-cash-savings').value = fmtNum(s.cashSavings);
@@ -3053,6 +3210,7 @@
     }
 
     function saveSettingsModal() {
+      const oldPensionCash = Number(state.settings.pensionCash) || 0;
       state.settings = {
         realizedStock: Math.round(parseNumber(document.getElementById('input-realized-stock').value)),
         realizedPension: Math.round(parseNumber(document.getElementById('input-realized-pension').value)),
@@ -3060,7 +3218,10 @@
         debtGimcheon: Math.round(parseNumber(document.getElementById('input-debt-gimcheon').value)),
         cashSavings: Math.round(parseNumber(document.getElementById('input-cash-savings').value)),
         cashDeposit: Math.round(parseNumber(document.getElementById('input-cash-deposit').value)),
+        pensionCash: Math.round(parseNumber(document.getElementById('input-pension-cash').value)),
       };
+      // 처음 넣은 현금성 자금은 새로 번 돈이 아니므로, 지난 날짜 기록에도 똑같이 더합니다.
+      if (!oldPensionCash && state.settings.pensionCash) state.snapshots.forEach(x => { x.pension += state.settings.pensionCash; });
       state.pensionPeriod = document.getElementById('input-pension-period').value.trim();
       if (state.lastUpdated) recordSnapshot(state.lastUpdated);
       saveState();
