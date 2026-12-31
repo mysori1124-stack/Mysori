@@ -647,8 +647,44 @@
       s.uploads = (Array.isArray(raw.uploads) ? raw.uploads : []).map(String).slice(-400);
       s.lastBackup = date(raw.lastBackup);
       // 처음 여는 기존 자료는 기준일 잔액을 첫 기록으로 남겨, 다음 날부터 비교할 수 있게 합니다.
+      unifyUsNames(s);
       if (!s.snapshots.length && s.holdings.length && s.lastUpdated) s.snapshots = [makeSnapshot(s, s.lastUpdated)];
       return s;
+    }
+
+    // 예전에 「마벨 테크놀로지 그룹 MRVL」처럼 저장된 해외 종목을 티커로 맞춥니다. 같은 종목이 두 줄이면 나중에 넣은 줄만 남깁니다.
+    function unifyUsNames(s) {
+      const longName = h => h.type === 'us' && baseStockName(h.name, h.account) !== h.name;
+      if (s.holdings.some(longName)) {
+        const kept = [];
+        s.holdings.forEach(h => {
+          const long = longName(h), name = h.type === 'us' ? baseStockName(h.name, h.account) : h.name;
+          const i = kept.findIndex(x => x.type === 'us' && x.account === h.account && x.name === name && (long || x.wasLong));
+          const next = { ...h, name, wasLong: long };
+          if (i < 0) { kept.push(next); return; }
+          const old = kept[i];
+          s.history.forEach(g => {
+            g.items = g.items.filter(it => {
+              if (it.badge !== 'new' || it.account !== h.account || baseStockName(it.name, h.account) !== name || it.qtyText !== `0→${h.qty}주`) return true;
+              if (old.qty === h.qty) return false;
+              it.badge = h.qty > old.qty ? 'add' : 'sell';
+              it.label = h.qty > old.qty ? '추매' : '매도';
+              it.qtyText = `${old.qty}→${h.qty}주`;
+              it.amountDiff = h.cost - old.cost;
+              it.memo = h.account;
+              return true;
+            });
+          });
+          if (old.composition && !next.composition) next.composition = old.composition;
+          kept[i] = next;
+        });
+        kept.forEach(h => { delete h.wasLong; });
+        s.holdings = kept;
+        s.history = s.history.filter(g => g.items.length);
+        const last = s.snapshots[s.snapshots.length - 1];
+        if (last && last.date === s.lastUpdated) s.snapshots[s.snapshots.length - 1] = makeSnapshot(s, last.date);
+      }
+      s.history.forEach(g => g.items.forEach(it => { if (it.account && getAccountType(it.account) === 'us') it.name = baseStockName(it.name, it.account); }));
     }
 
     function makeSnapshot(s, date) {
@@ -897,7 +933,30 @@
       return '';
     }
 
+    // 사진 읽기는 할 때마다 「MRVL」, 「마벨 테크놀로지 그룹 MRVL」처럼 이름을 다르게 적습니다.
+    // 규칙으로 맞춘 뒤, 그 계좌에 이미 있는 종목이면 저장된 이름을 그대로 씁니다.
     function normalizeStockName(raw, account) {
+      const name = baseStockName(raw, account);
+      const held = state.holdings.filter(h => h.account === account).map(h => h.name);
+      if (!name || held.includes(name)) return name;
+      const tail = name.match(/[\s\/|·-]([A-Z]{2,6})$/);
+      if (tail && held.includes(tail[1])) return tail[1];
+      const key = v => String(v).toUpperCase().replace(/\(?\bA?\d{6}\b\)?/g, '').replace(/[\s()·,._-]+/g, '');
+      const k = key(name);
+      const same = held.filter(n => key(n) === k);
+      if (k && same.length === 1) return same[0];
+      // 화면에서 뒤가 잘린 이름 (삼성전… 처럼 줄임표가 있을 때만)
+      if (/(…|\.{2,})$/.test(name)) {
+        const cut = held.filter(n => key(n).startsWith(key(name.replace(/(…|\.{2,})$/, ''))));
+        if (cut.length === 1) return cut[0];
+      }
+      return name;
+    }
+
+    const NOT_TICKER = ['ADR', 'CLASS', 'ETF', 'ETN', 'USD', 'US', 'KRW', 'INC', 'CORP', 'LTD', 'PLC', 'CO', 'CL', 'ORD', 'COM', 'NV', 'SA', 'AG', 'AI', 'X', 'BULL', 'BEAR', 'LONG', 'SHORT'];
+    const KNOWN_TICKERS = new Set(Object.values(US_NAME_TO_TICKER));
+
+    function baseStockName(raw, account) {
       const s = String(raw || '').trim().replace(/\s+/g, ' ');
       if (!s || getAccountType(account) !== 'us') return s;
 
@@ -912,6 +971,9 @@
       const lead = s.match(/^([A-Z]{1,6})(?:\.[A-Z]{1,2})?\s*(?:\(|\s[가-힣])/);
       if (lead) return lead[1];
       if (inParen && !['ADR', 'CLASS', 'ETF', 'USD', 'US'].includes(inParen[1])) return inParen[1];
+      // "한글이름 티커", "영문이름 티커" (예: 마벨 테크놀로지 그룹 MRVL)
+      const tail = s.match(/[\s\/|·-]([A-Z]{1,6})(?:\.(?:OQ|N|K|O|A))?$/);
+      if (tail && !NOT_TICKER.includes(tail[1]) && (KNOWN_TICKERS.has(tail[1]) || (/[가-힣]/.test(s) && tail[1].length >= 2))) return tail[1];
       // 4) 확실하지 않으면 자르지 않고 원래 이름을 그대로 둡니다.
       return s;
     }
@@ -1012,8 +1074,7 @@
        ========================================================================= */
     function renderOverview() {
       const includeK = state.includeKiwoom;
-      const includeP = state.includePension;
-      const activeHoldings = state.holdings.filter(h => (includeK || h.type !== 'kiwoom') && (includeP || h.type !== 'pension'));
+      const activeHoldings = state.holdings.filter(h => includeK || h.type !== 'kiwoom'); // 퇴직연금은 늘 넣습니다 (대표 12/31)
 
       const stockHoldings = activeHoldings.filter(h => h.type === 'kr' || h.type === 'us');
       const pensionHoldings = activeHoldings.filter(h => h.type === 'pension');
@@ -1042,7 +1103,8 @@
       const realizedPension = Number(state.settings.realizedPension) || 0;
       const realizedTotal = realizedStock + realizedPension;
       const stockOnlyPnl = stockPnl + (includeK ? kiwoomPnl : 0);
-      const grandTotalPnl = realizedTotal + stockOnlyPnl;
+      const grandTotalPnl = realizedTotal + stockOnlyPnl; // 연금 평가손익은 기간수익과 겹칠 수 있어 더하지 않습니다 (대표 12/31)
+      const part = (label, v) => ` ${v >= 0 ? '+' : '-'} ${label} ${fmtManWon(Math.abs(v))}`;
 
       // 4개 요약 카드 렌더링
       const cardsEl = document.getElementById('overview-summary-cards');
@@ -1068,7 +1130,7 @@
           </div>
           <div class="mt-1.5 text-[21px] sm:text-[23px] font-extrabold tabular-nums leading-tight text-slate-800">${fmtKRW(totalCost)}</div>
           <div class="mt-1 text-[13px] text-slate-500 font-bold tabular-nums whitespace-nowrap overflow-hidden text-ellipsis">
-            주식 ${fmtManWon(stockCost)}${includeP ? ` + 연금 ${fmtManWon(pensionCost)}` : ''}${includeK ? ` + 키움 ${fmtManWon(kiwoomCost)}` : ''}
+            주식 ${fmtManWon(stockCost)} + 연금 ${fmtManWon(pensionCost)}${includeK ? ` + 키움 ${fmtManWon(kiwoomCost)}` : ''}
           </div>
         </div>
 
@@ -1079,7 +1141,10 @@
             <span class="text-[12.5px] font-extrabold tabular-nums whitespace-nowrap ${colorClass(totalReturnRate)}">${fmtPct(totalReturnRate)}</span>
           </div>
           <div class="mt-1.5 text-[21px] sm:text-[23px] font-extrabold tabular-nums leading-tight text-slate-800">${fmtKRW(totalEval)}</div>
-          <div class="mt-1 text-[13px] font-bold tabular-nums whitespace-nowrap overflow-hidden text-ellipsis ${colorClass(totalPnl)}">
+          <div class="mt-1 text-[13px] text-slate-500 font-bold tabular-nums">
+            주식 ${fmtManWon(stockEval)} + 연금 ${fmtManWon(pensionEval)}${includeK ? ` + 키움 ${fmtManWon(kiwoomEval)}` : ''}
+          </div>
+          <div class="mt-0.5 text-[13px] font-bold tabular-nums whitespace-nowrap overflow-hidden text-ellipsis ${colorClass(totalPnl)}">
             평가손익 ${fmtKRW(totalPnl, true)}
           </div>
         </div>
@@ -1088,11 +1153,11 @@
         <div class="bg-white rounded-2xl p-3.5 sm:p-4 shadow-sm border border-[#1F4E78]/25 bg-gradient-to-br from-white to-[#F4F8FC]">
           <div class="flex items-center justify-between gap-2">
             <span class="text-[13px] font-extrabold text-[#1F4E78] whitespace-nowrap">4) 종합 누적 손익</span>
-            <span class="text-[12px] font-bold text-[#1F4E78]/70 whitespace-nowrap">실현 + 주식평가</span>
+            <span class="text-[12px] font-bold text-[#1F4E78]/70 whitespace-nowrap">1번 + 주식평가</span>
           </div>
           <div class="mt-1.5 text-[21px] sm:text-[23px] font-extrabold tabular-nums leading-tight ${colorClass(grandTotalPnl)}">${fmtKRW(grandTotalPnl, true)}</div>
-          <div class="mt-1 text-[13px] text-slate-500 font-bold tabular-nums whitespace-nowrap overflow-hidden text-ellipsis">
-            실현 ${fmtManWon(realizedTotal)} ${stockOnlyPnl >= 0 ? '+' : '-'} 주식평가 ${fmtManWon(Math.abs(stockOnlyPnl))}${includeP ? ' (연금 중복 제외)' : ''}
+          <div class="mt-1 text-[13px] text-slate-500 font-bold tabular-nums">
+            실현·연금수익 ${fmtManWon(realizedTotal)}${part('주식평가', stockOnlyPnl)}
           </div>
         </div>
       `;
@@ -1244,7 +1309,7 @@
           ${row('오늘 안 올린 계좌', left.length ? escapeHtml(left.join(', ')) : '모두 올렸습니다', 'text-right')}
         </div>
         <button onclick="switchTab('update')" class="w-full py-3 rounded-xl bg-white text-[#1F4E78] text-[15.5px] font-extrabold">오늘 잔고 올리기</button>
-        ${now.pension ? `<button onclick="setIncludePension(${!state.includePension})" class="w-full text-[13px] font-bold text-blue-200 underline">${state.includePension ? `연금 ${fmtKRW(now.pension)} 합계에서 빼기` : `퇴직연금 ${fmtKRW(now.pension)}은 뺐습니다 · 넣어서 보기`}</button>` : ''}`;
+        ${now.pension ? `<button onclick="setIncludePension(${!state.includePension})" class="w-full text-[13px] font-bold text-blue-200 underline">${state.includePension ? `총잔액에서 연금 ${fmtKRW(now.pension)} 빼기` : `총잔액에는 퇴직연금 ${fmtKRW(now.pension)}을 뺐습니다 · 넣어서 보기`}</button>` : ''}`;
     }
 
     function setHoldingsFilter(filter) {
@@ -2213,7 +2278,8 @@
 4. 원화와 달러가 함께 있으면 원화를 적으세요. 1주 단가가 아니라 총액을 적으세요.
 5. deposits는 원화 예수금이 보일 때만 적으세요. D+2 예수금(추정예수금)이 있으면 그 값을, 없으면 예수금을 적으세요. 총자산, 주문가능금액, 출금가능금액은 예수금이 아닙니다. 없으면 빈 배열입니다.
 6. 퇴직연금 화면의 "전일 평가액"은 eval입니다. "오늘 매수"와 현금성자산은 items에 넣지 마세요. 종목별 평가손익만 있고 평가금액이 없으면 eval은 0으로 두세요.
-7. realized는 종목별 실현손익이 보이는 화면에서만 적으세요. 평가손익과 섞지 마세요. 없으면 빈 배열입니다.`;
+7. 해외 종목의 name은 한글 이름 없이 티커만 적으세요(예: MRVL). 티커가 안 보일 때만 화면의 이름을 그대로 적으세요.
+   realized는 종목별 실현손익이 보이는 화면에서만 적으세요. 평가손익과 섞지 마세요. 없으면 빈 배열입니다.`;
 
         const marked = files.map((f, i) => (realizedFiles.has(f) ? i + 1 : 0)).filter(Boolean);
         const hint = marked.length ? `\n8. ${marked.join(', ')}번째 사진은 실현손익 화면입니다. 이 사진에서는 realized만 적고 items와 deposits는 만들지 마세요.` : '';
@@ -2308,6 +2374,14 @@
           offerRealizedOnly(realizedRows);
           return;
         }
+        // 실현손익 화면은 하루 합계라서, 오늘 이미 적은 매도가 있으면 그만큼 빼고 남은 금액만 새 매도에 넣습니다.
+        const day = document.getElementById('update-date').value || todayLocal();
+        const selling = new Set(computeStagingDiff().filter(d => d.badge === 'sell').map(d => `${d.account}::${d.name}`));
+        Object.keys(realizedRows).filter(k => selling.has(k)).forEach(k => {
+          state.history.filter(g => g.date === day).flatMap(g => g.items)
+            .filter(it => it.badge === 'sell' && `${it.account}::${it.name}` === k && it.realized !== undefined)
+            .forEach(it => { realizedRows[k] -= it.realized; });
+        });
         stagingRealized = realizedRows;
         renderStaging();
         document.getElementById('staging-section').scrollIntoView?.({ behavior: 'smooth' });
@@ -2324,6 +2398,16 @@
     // 실현손익 화면만 올렸을 때: 그날 이미 저장된 매도 내역에 적습니다. 나눠 판 종목은 판 수량만큼 나눕니다.
     function offerRealizedOnly(realizedRows) {
       const date = document.getElementById('update-date').value || todayLocal();
+      const { plan, notFound } = planSavedRealized(realizedRows, date);
+      if (!plan.length) {
+        showToast(`${date} 매도 내역에서 맞는 종목을 찾지 못했습니다. 잔고를 먼저 올려 주세요.`, 'error');
+        return;
+      }
+      confirmSavedRealized(plan, notFound, date);
+    }
+
+    // 그날 이미 저장된 매도 줄 중 어디에 얼마를 적을지 정합니다.
+    function planSavedRealized(realizedRows, date) {
       const plan = [];
       const notFound = [];
       Object.entries(realizedRows).forEach(([key, amount]) => {
@@ -2343,10 +2427,10 @@
           plan.push({ it, part });
         });
       });
-      if (!plan.length) {
-        showToast(`${date} 매도 내역에서 맞는 종목을 찾지 못했습니다. 잔고를 먼저 올려 주세요.`, 'error');
-        return;
-      }
+      return { plan, notFound };
+    }
+
+    function confirmSavedRealized(plan, notFound, date) {
       const legacy = plan.some(p => !p.it.counted);
       openConfirmModal(`${date} 실현손익 적기`,
         plan.map(p => `${p.it.name} ${p.it.qtyText}: ${fmtKRW(p.part, true)}`).join('\n')
@@ -2654,7 +2738,7 @@
       });
       stagingDepositAccounts = Array.from(new Set(getStagingValidRows().map(r => r.account).concat(Object.keys(stagingDeposits))))
         .filter(a => ['kr', 'us'].includes(getAccountType(a)));
-      box.classList.toggle('hidden', !stagingSells.length && !stagingDepositAccounts.length);
+      box.classList.toggle('hidden', !stagingSells.length && !stagingDepositAccounts.length && !Object.keys(stagingRealized).length);
 
       document.getElementById('money-sells').innerHTML = stagingSells.map((s, i) => `
         <label class="block text-[13px] font-bold text-slate-600">${escapeHtml(s.name)} ${escapeHtml(s.qtyText)} 실현손익 (원)${s.estimated ? ' <span class="px-1 rounded bg-amber-100 text-amber-800 text-[11px]">추정</span>' : ''}${s.pension ? ' <span class="text-slate-400">연금: 합계에 안 더함</span>' : ''}
@@ -2665,7 +2749,11 @@
       document.getElementById('money-note').textContent = !stagingSells.length ? '' : isTrade
         ? '실현손익은 거래 금액으로 계산했습니다(수수료·세금 제외). 증권사 숫자와 다르면 고쳐 주세요.'
         : '잔고 화면에는 매도 금액이 없어 지난번 평가손익으로 추정했습니다. 증권사 실현손익 화면의 금액으로 고쳐 주세요. 그 화면을 캡처해 함께 올려도 됩니다.';
-      const unused = Object.keys(stagingRealized).filter(k => !stagingSells.some(x => x.key === k));
+      const day = document.getElementById('update-date').value || todayLocal();
+      const later = Object.keys(stagingRealized).filter(k => !stagingSells.some(x => x.key === k));
+      const isSaved = k => planSavedRealized({ [k]: stagingRealized[k] }, day).plan.length > 0;
+      const unused = later.filter(k => !isSaved(k)), saved = later.filter(isSaved);
+      if (saved.length) document.getElementById('money-note').textContent += ` 이미 저장한 오늘 매도의 실현손익을 사진 금액으로 맞춥니다: ${saved.map(k => `${k.split('::')[1]} ${fmtKRW(stagingRealized[k], true)}`).join(', ')}`;
       if (unused.length) document.getElementById('money-note').textContent += ` 실현손익 사진에는 있지만 매도 줄이 없어 넣지 않은 종목: ${unused.map(k => k.split('::')[1]).join(', ')}`;
       document.getElementById('money-problems').innerHTML = m.problems.map(p => `<div>⚠️ ${escapeHtml(p)}</div>`).join('');
       updateMoneyPreview();
@@ -2910,7 +2998,11 @@
           </div>`
         : '';
 
-      el.innerHTML = misplacedHtml + warningHtml + diffs.map(d => {
+      const news = diffs.filter(d => d.badge === 'new' && state.holdings.some(h => h.account === d.account));
+      const newHtml = updateMode === 'replace' && news.length >= 3 && !misplaced.length
+        ? `<div class="mb-2 px-3 py-2 rounded-lg bg-red-50 border border-red-300 text-red-700 text-[13px] font-bold leading-relaxed">신규가 ${news.length}개입니다. 전부터 갖고 있던 종목이면 저장하지 말고 종목 이름과 반영 계좌를 확인해 주세요.</div>`
+        : '';
+      el.innerHTML = misplacedHtml + newHtml + warningHtml + diffs.map(d => {
         const badgeClass = d.badge === 'new' ? 'badge-new' : d.badge === 'add' ? 'badge-add' : 'badge-sell';
         const acctTag = d.account
           ? `<span class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 text-[11px] font-bold whitespace-nowrap">${escapeHtml(d.account)}</span>`
@@ -2988,6 +3080,8 @@
 
       saveUndo();
       const cashPlan = planCash(getStagingMoney(diffs).cashBy);
+      if (applyMoney) planSavedRealized(Object.fromEntries(Object.entries(stagingRealized).filter(([k]) => !stagingSells.some(x => x.key === k))), dateVal)
+        .plan.forEach(p => setItemRealized(p.it, p.part));
       diffs.forEach(d => {
         const s = d.badge === 'sell' && stagingSells.find(x => x.key === `${d.account}::${d.name}`);
         if (!s) return;
