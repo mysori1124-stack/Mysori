@@ -504,12 +504,12 @@
       <div class="space-y-3.5">
         <div>
           <label class="block text-[14px] font-bold text-slate-700 mb-1.5">주식 실현손익 (원)</label>
-          <input id="input-realized-stock" type="text" inputmode="numeric" oninput="formatMoneyInput(this, true)" class="w-full border border-slate-300 focus:border-[#1F4E78] focus:outline-none rounded-xl px-3.5 py-2.5 text-[16px] sm:text-[17px] font-extrabold text-slate-900 text-right tabular-nums" />
+          <input id="input-realized-stock" type="text" oninput="formatMoneyInput(this, true)" class="w-full border border-slate-300 focus:border-[#1F4E78] focus:outline-none rounded-xl px-3.5 py-2.5 text-[16px] sm:text-[17px] font-extrabold text-slate-900 text-right tabular-nums" />
         </div>
         <div>
           <label class="block text-[14px] font-bold text-slate-700 mb-1.5">연금 기간 수익 (원)</label>
           <input id="input-pension-period" type="text" maxlength="30" placeholder="기간 (예: 25.12.29~26.12.30)" class="w-full border border-slate-300 focus:border-[#1F4E78] focus:outline-none rounded-xl px-3.5 py-2.5 mb-1.5 text-[16px] font-bold text-slate-900" />
-          <input id="input-realized-pension" type="text" inputmode="numeric" oninput="formatMoneyInput(this, true)" class="w-full border border-slate-300 focus:border-[#1F4E78] focus:outline-none rounded-xl px-3.5 py-2.5 text-[16px] sm:text-[17px] font-extrabold text-slate-900 text-right tabular-nums" />
+          <input id="input-realized-pension" type="text" oninput="formatMoneyInput(this, true)" class="w-full border border-slate-300 focus:border-[#1F4E78] focus:outline-none rounded-xl px-3.5 py-2.5 text-[16px] sm:text-[17px] font-extrabold text-slate-900 text-right tabular-nums" />
         </div>
         <div>
           <label class="block text-[14px] font-bold text-slate-700 mb-1.5">연금 현금성 자금 (원)</label>
@@ -570,7 +570,8 @@
     const INITIAL_STATE = {
       lastUpdated: '',
       includeKiwoom: false,
-      includePension: false, // 퇴직연금은 오래 쌓인 수익이라 기본으로 합계에서 뺍니다
+      includePension: false, // 매도 실현손익 합계에 연금을 넣을지. 총잔액에는 늘 넣습니다 (대표 1/1)
+      etcMemo: '', // 기타 금액 메모
       settings: {
         realizedStock: 0,
         realizedPension: 0,
@@ -579,6 +580,10 @@
         cashSavings: 0,
         cashDeposit: 0,
         pensionCash: 0, // 퇴직연금 안의 현금성 자금
+        etcAmount: 0,   // 기타 금액 (빚이면 음수)
+        adjStock: 0,    // 평가액을 직접 고쳤을 때 종목 합계와의 차이 (새 잔고를 올리면 0)
+        adjPension: 0,
+        adjKiwoom: 0,
         usdRate: 0,     // 달러 화면을 원화로 바꿀 때 마지막으로 쓴 환율
       },
       holdings: [],
@@ -699,9 +704,9 @@
       return {
         date,
         cost: total(['kr', 'us', 'pension'], 'cost'),
-        stock: total(['kr', 'us'], 'eval'),
-        pension: total(['pension'], 'eval') + (Number(s.settings.pensionCash) || 0),
-        kiwoom: total(['kiwoom'], 'eval'),
+        stock: total(['kr', 'us'], 'eval') + (Number(s.settings.adjStock) || 0),
+        pension: total(['pension'], 'eval') + (Number(s.settings.adjPension) || 0) + (Number(s.settings.pensionCash) || 0),
+        kiwoom: total(['kiwoom'], 'eval') + (Number(s.settings.adjKiwoom) || 0),
         cash: Number(s.settings.cashDeposit) || 0
       };
     }
@@ -714,7 +719,7 @@
     }
 
     function snapshotTotal(x) {
-      return x.stock + (state.includePension ? x.pension : 0) + x.cash + (state.includeKiwoom ? x.kiwoom : 0);
+      return x.stock + x.pension + x.cash + (state.includeKiwoom ? x.kiwoom : 0);
     }
 
     // i번째 기록이 바로 앞 기록보다 투자로 얼마나 늘었는지 (입출금은 뺍니다)
@@ -735,7 +740,8 @@
       return {
         lastUpdated: date(raw.lastUpdated),
         includeKiwoom: Boolean(raw.includeKiwoom),
-        includePension: raw.includePension === true,
+        includePension: false,
+        etcMemo: String(raw.etcMemo ?? '').slice(0, 2000),
         pensionPeriod: String(raw.pensionPeriod ?? '').slice(0, 30),
         settings,
         holdings: raw.holdings.filter(h => h && h.name).map(h => {
@@ -1163,12 +1169,6 @@
       renderAll();
     }
 
-    function setIncludePension(val) {
-      state.includePension = Boolean(val);
-      saveState();
-      renderAll();
-    }
-
     // 매매 내역 한 줄이 퇴직연금인지 (예전 내역은 계좌 대신 메모에 적혀 있습니다)
     function isPensionItem(it) {
       return it.account ? getAccountType(it.account) === 'pension' : /퇴직연금/.test(it.memo || '');
@@ -1202,16 +1202,16 @@
       const sumField = (arr, field) => arr.reduce((s, x) => s + (Number(x[field]) || 0), 0);
 
       const stockCost = sumField(stockHoldings, 'cost');
-      const stockEval = sumField(stockHoldings, 'eval');
-      const stockPnl = sumField(stockHoldings, 'pnl');
+      const stockEval = sumField(stockHoldings, 'eval') + (Number(state.settings.adjStock) || 0);
+      const stockPnl = sumField(stockHoldings, 'pnl') + (Number(state.settings.adjStock) || 0);
 
       const pensionCost = sumField(pensionHoldings, 'cost');
-      const pensionEval = sumField(pensionHoldings, 'eval');
-      const pensionPnl = sumField(pensionHoldings, 'pnl');
+      const pensionEval = sumField(pensionHoldings, 'eval') + (Number(state.settings.adjPension) || 0);
+      const pensionPnl = sumField(pensionHoldings, 'pnl') + (Number(state.settings.adjPension) || 0);
 
       const kiwoomCost = sumField(kiwoomHoldings, 'cost');
-      const kiwoomEval = sumField(kiwoomHoldings, 'eval');
-      const kiwoomPnl = sumField(kiwoomHoldings, 'pnl');
+      const kiwoomEval = sumField(kiwoomHoldings, 'eval') + (Number(state.settings.adjKiwoom) || 0);
+      const kiwoomPnl = sumField(kiwoomHoldings, 'pnl') + (Number(state.settings.adjKiwoom) || 0);
 
       const totalCost = stockCost + pensionCost + (includeK ? kiwoomCost : 0);
       const totalEval = stockEval + pensionEval + (includeK ? kiwoomEval : 0);
@@ -1324,6 +1324,9 @@
           <div class="text-[13px] font-extrabold ${colorClass(totalPnl)}">${fmtNum(totalPnl)} (${fmtPct(totalReturnRate)})</div></div>
         </div>`;
 
+      const fixed = totalEval - accounts.reduce((a, x) => a + x.eval, 0);
+      if (fixed) document.getElementById('overview-account-list').insertAdjacentHTML('beforeend', `<p class="px-4 py-2.5 text-[12.5px] font-bold text-slate-500">합계에는 평가액을 직접 고친 차이 ${fmtKRW(fixed, true)}이 들어 있습니다.</p>`);
+
       renderHero();
 
       // 리셋 시뮬레이션 렌더링
@@ -1335,7 +1338,8 @@
       const cashDeposit = Number(state.settings.cashDeposit) || 0;
       const totalCash = cashSavings + cashDeposit;
 
-      const netCashBase = stockEval + totalCash - totalDebt;
+      const etcAmount = Number(state.settings.etcAmount) || 0;
+      const netCashBase = stockEval + totalCash + etcAmount - totalDebt;
       const netCashWithKiwoom = netCashBase + kiwoomEval;
 
       document.getElementById('reset-simulation-body').innerHTML = `
@@ -1354,6 +1358,7 @@
               <span class="text-slate-600">증권사 예수금</span>
               <span class="font-extrabold text-slate-900">${fmtKRW(cashDeposit)}</span>
             </div>
+            ${etcAmount ? `<div class="flex items-center justify-between gap-2 whitespace-nowrap"><span class="text-slate-600">기타</span><span class="font-extrabold text-slate-900">${fmtKRW(etcAmount)}</span></div>` : ''}
           </div>
 
           <div class="bg-slate-50 rounded-xl p-3.5 space-y-2 border border-slate-100">
@@ -1389,13 +1394,31 @@
        6. 2번 탭: 보유 현황
        ========================================================================= */
     function pendingAccounts(date) {
-      return Array.from(new Set(state.holdings.filter(h => h.type !== 'kiwoom' && (state.includePension || h.type !== 'pension')).map(h => h.account)))
+      return Array.from(new Set(state.holdings.filter(h => h.type !== 'kiwoom').map(h => h.account)))
         .filter(a => state.acctUpdated[a] !== date);
     }
 
     // 총잔액 카드에서 예수금·저축액·부채를 바로 고치기
     let heroEdit = false;
-    const HERO_FIELDS = [['cashDeposit', '증권사 예수금'], ['cashSavings', '저축액'], ['debtLoan', '부채 · 대출'], ['debtGimcheon', '부채 · 김천돈']];
+    const HERO_GROUPS = [
+      ['총잔액', [['stock', '주식 평가액'], ['cashDeposit', '증권사 예수금'], ['pension', '퇴직연금 투자액 (ETF)'], ['pensionCash', '퇴직연금 현금'], ['kiwoom', '키움 평가액']]],
+      ['저축 · 부채 · 기타', [['cashSavings', '저축액'], ['debtLoan', '부채 · 대출'], ['debtGimcheon', '부채 · 김천돈'], ['etcAmount', '기타 금액', true]]],
+      ['손익', [['realizedStock', '주식 실현손익', true], ['realizedPension', '연금 기간수익', true]]]
+    ];
+    const HERO_FIELDS = HERO_GROUPS.flatMap(g => g[1]);
+    const HERO_ADJ = { stock: ['adjStock', ['kr', 'us']], pension: ['adjPension', ['pension']], kiwoom: ['adjKiwoom', ['kiwoom']] };
+    const evalSum = types => state.holdings.filter(h => types.includes(h.type)).reduce((a, h) => a + (Number(h.eval) || 0), 0);
+
+    // 평가액은 종목 합계에 직접 고친 차이를 더한 값, 나머지는 적어 둔 값입니다.
+    function heroValue(k) {
+      const adj = HERO_ADJ[k];
+      return adj ? evalSum(adj[1]) + (Number(state.settings[adj[0]]) || 0) : Number(state.settings[k]) || 0;
+    }
+
+    function flipSign(id) {
+      const el = document.getElementById(id);
+      el.value = el.value.startsWith('-') ? el.value.slice(1) : '-' + el.value;
+    }
 
     function openHeroEdit(key) {
       heroEdit = true;
@@ -1412,17 +1435,26 @@
 
     function saveHeroEdit() {
       const next = {};
-      HERO_FIELDS.forEach(([k]) => { next[k] = Math.abs(Math.round(parseNumber(document.getElementById('hero-' + k).value))); });
+      HERO_FIELDS.forEach(([k, , signed]) => { const v = Math.round(parseNumber(document.getElementById('hero-' + k).value)); next[k] = signed ? v : Math.abs(v); });
+      const memo = document.getElementById('hero-etcMemo').value.trim().slice(0, 2000);
+      const changed = HERO_FIELDS.map(([k]) => k).filter(k => next[k] !== heroValue(k));
       heroEdit = false;
-      if (HERO_FIELDS.every(([k]) => next[k] === (Number(state.settings[k]) || 0))) {
+      if (!changed.length && memo === state.etcMemo) {
         renderHero();
         showToast('바뀐 금액이 없습니다.');
         return;
       }
       saveUndo();
-      const cashChanged = next.cashDeposit !== (Number(state.settings.cashDeposit) || 0);
-      Object.assign(state.settings, next);
-      if (cashChanged && state.lastUpdated) recordSnapshot(state.lastUpdated);
+      const s = state.settings;
+      // 처음 넣은 연금 현금은 새로 번 돈이 아니므로, 지난 날짜 기록에도 똑같이 더합니다.
+      if (!Number(s.pensionCash) && next.pensionCash) state.snapshots.forEach(x => { x.pension += next.pensionCash; });
+      changed.forEach(k => {
+        const adj = HERO_ADJ[k];
+        if (adj) s[adj[0]] = next[k] - evalSum(adj[1]);
+        else s[k] = next[k];
+      });
+      state.etcMemo = memo;
+      if (state.lastUpdated && changed.some(k => HERO_ADJ[k] || k === 'cashDeposit' || k === 'pensionCash')) recordSnapshot(state.lastUpdated);
       saveState();
       renderAll();
       showToast('고친 금액을 저장했습니다.');
@@ -1445,9 +1477,15 @@
         hero.innerHTML = `
           <div id="hero-form" class="space-y-3">
             <div class="text-[16px] font-extrabold">금액 직접 고치기</div>
-            ${HERO_FIELDS.map(([k, label]) => `<label class="block text-[13.5px] font-bold text-blue-100">${label} (원)
-              <input id="hero-${k}" type="text" inputmode="numeric" value="${fmtNum(state.settings[k])}" oninput="formatMoneyInput(this, false)" class="mt-1 w-full rounded-xl px-3.5 py-2.5 bg-white text-slate-900 text-[17px] font-extrabold text-right focus:outline-none" /></label>`).join('')}
-            <p class="text-[12.5px] text-blue-200 leading-relaxed">부채는 - 없이 적으세요. 증권 계좌에 돈을 넣거나 뺀 것이면 여기 말고 「매매 스토리 > 입출금」에 적어야 투자 손익과 섞이지 않습니다.</p>
+            ${HERO_GROUPS.map(([title, fields]) => `<div class="bg-white/10 rounded-xl p-3 space-y-3">
+              <div class="text-[14.5px] font-extrabold">${title}</div>
+              ${fields.map(([k, label, signed]) => `<div><label for="hero-${k}" class="block text-[13.5px] font-bold text-blue-100">${label} (원)</label>
+              <div class="mt-1 flex gap-2">${signed ? `<button type="button" aria-label="더하기 빼기 바꾸기" onclick="flipSign('hero-${k}')" class="shrink-0 w-12 rounded-xl bg-white/20 text-white text-[17px] font-extrabold">±</button>` : ''}
+              <input id="hero-${k}" type="text" inputmode="numeric" value="${fmtNum(heroValue(k))}" oninput="formatMoneyInput(this, ${Boolean(signed)})" class="min-w-0 flex-1 rounded-xl px-3.5 py-2.5 bg-white text-slate-900 text-[17px] font-extrabold text-right focus:outline-none" /></div></div>${k === 'etcAmount' ? `
+              <div><label for="hero-etcMemo" class="block text-[13.5px] font-bold text-blue-100">기타 금액 메모</label>
+              <textarea id="hero-etcMemo" rows="3" maxlength="2000" placeholder="어떤 금액인지 적어 두세요" class="mt-1 block w-full rounded-xl px-3.5 py-2.5 bg-white text-slate-900 text-[16px] leading-relaxed focus:outline-none">${escapeHtml(state.etcMemo)}</textarea></div>` : ''}`).join('')}
+            </div>`).join('')}
+            <p class="text-[12.5px] text-blue-200 leading-relaxed">부채는 - 없이 적으세요. ±를 누르면 더하기와 빼기가 바뀝니다. 주식·연금·키움 평가액을 고치면 다음에 새 잔고를 올릴 때 종목 합계로 다시 맞춰집니다. 증권 계좌에 돈을 넣거나 뺀 것은 「매매 스토리 > 입출금」에 적어 주세요.</p>
             <div class="grid grid-cols-2 gap-2">
               <button onclick="closeHeroEdit()" class="py-3 rounded-xl bg-white/15 text-white text-[15px] font-extrabold">취소</button>
               <button onclick="saveHeroEdit()" class="py-3 rounded-xl bg-white text-[#1F4E78] text-[15px] font-extrabold">저장</button>
@@ -1461,43 +1499,44 @@
       const day = daySummary(today);
       const left = pendingAccounts(today);
       const pensionCash = Number(state.settings.pensionCash) || 0;
-      const row = (label, value, cls = '') => `<div class="flex justify-between gap-2"><span class="text-blue-200">${label}</span><span class="font-extrabold ${cls}">${value}</span></div>`;
+      const row = (label, value, cls = '') => `<div class="flex justify-between gap-2"><span class="text-blue-200 shrink-0">${label}</span><span class="font-extrabold ${cls}">${value}</span></div>`;
       const st = state.settings;
       const num = k => Number(st[k]) || 0;
       const debt = num('debtLoan') + num('debtGimcheon');
-      const net = snapshotTotal(now) + num('cashSavings') - debt;
+      const net = snapshotTotal(now) + num('cashSavings') + num('etcAmount') - debt;
       const editRow = (key, label, value) => `<button type="button" onclick="openHeroEdit('${key}')" class="w-full flex justify-between items-baseline gap-2 py-0.5 text-left"><span class="text-blue-200">${label}</span><span class="font-extrabold underline decoration-dotted underline-offset-4">${value}</span></button>`;
       const minus = v => (v ? '-' : '') + fmtKRW(v);
       hero.innerHTML = `
         <div>
-          <div class="text-[13px] font-bold text-blue-200">총잔액 (주식${state.includePension ? ' + 연금' : ''} + 예수금${state.includeKiwoom ? ' + 키움' : ''})</div>
+          <div class="text-[13px] font-bold text-blue-200">총잔액 (주식 + 예수금 + 퇴직연금${state.includeKiwoom ? ' + 키움' : ''})</div>
           <div class="text-[29px] font-extrabold leading-tight mt-0.5">${fmtKRW(snapshotTotal(now))}</div>
           <div class="text-[13.5px] font-bold text-blue-100 mt-1">${change
             ? `${escapeHtml(change.prevDate)}보다 투자로 ${fmtKRW(change.gain, true)}${change.flow ? `, 입출금 ${fmtKRW(change.flow, true)}` : ''}`
             : '다음 날 올리면 늘고 준 금액이 나옵니다.'}</div>
         </div>
         <div class="bg-white/10 rounded-xl p-3 space-y-1.5 text-[13.5px]">
-          ${state.includePension ? row('주식 평가액', fmtKRW(now.stock)) : ''}
-          ${state.includePension ? row('연금 ETF 평가액', fmtKRW(now.pension - pensionCash)) + row('연금 현금성 자금', pensionCash ? fmtKRW(pensionCash) : '<button onclick="openSettingsModal()" class="underline">아직 없음 · 넣기</button>') : ''}
-          ${state.includePension ? '' : row('주식 평가액', fmtKRW(now.stock))}
-          ${state.includeKiwoom ? row('키움 평가액', fmtKRW(now.kiwoom)) : ''}
+          ${editRow('stock', '주식 평가액', fmtKRW(now.stock))}
           ${editRow('cashDeposit', '증권사 예수금', fmtKRW(now.cash))}
+          ${editRow('pension', '퇴직연금 투자액 (ETF)', fmtKRW(now.pension - pensionCash))}
+          ${editRow('pensionCash', '퇴직연금 현금', fmtKRW(pensionCash))}
+          ${state.includeKiwoom ? editRow('kiwoom', '키움 평가액', fmtKRW(now.kiwoom)) : ''}
         </div>
         <div class="bg-white/10 rounded-xl p-3 space-y-1.5 text-[13.5px]">
           ${editRow('cashSavings', '저축액', fmtKRW(num('cashSavings')))}
           ${editRow('debtLoan', '부채 · 대출', minus(num('debtLoan')))}
           ${editRow('debtGimcheon', '부채 · 김천돈', minus(num('debtGimcheon')))}
           ${row('부채 합계', minus(debt))}
+          ${editRow('etcAmount', '기타 금액', fmtKRW(num('etcAmount')))}
+          ${state.etcMemo ? `<p class="rounded-lg bg-white/10 px-2.5 py-2 text-[12.5px] text-blue-100 leading-relaxed whitespace-pre-line break-words">${escapeHtml(state.etcMemo)}</p>` : ''}
           <div class="flex justify-between items-baseline gap-2 pt-2 border-t border-white/20"><span class="text-[14px] font-extrabold">순자산</span><span class="text-[20px] font-extrabold">${fmtKRW(net)}</span></div>
-          <p class="text-[12px] text-blue-200">총잔액 + 저축액 - 부채</p>
-          <button type="button" onclick="openHeroEdit('cashSavings')" class="w-full py-2.5 rounded-xl bg-white/15 text-white text-[14px] font-extrabold">금액 직접 고치기</button>
+          <p class="text-[12px] text-blue-200">총잔액 + 저축액 - 부채 + 기타 금액 (키움 ${state.includeKiwoom ? '포함' : '제외'})</p>
+          <button type="button" onclick="openHeroEdit('')" class="w-full py-2.5 rounded-xl bg-white/15 text-white text-[14px] font-extrabold">금액 직접 고치기</button>
         </div>
         <div class="bg-white/10 rounded-xl p-3 space-y-1.5 text-[13.5px]">
           ${row('오늘 실현손익', day.sells ? realizedText(day) : '매도 없음')}
           ${row('오늘 안 올린 계좌', left.length ? escapeHtml(left.join(', ')) : '모두 올렸습니다', 'text-right')}
         </div>
-        <button onclick="switchTab('update')" class="w-full py-3 rounded-xl bg-white text-[#1F4E78] text-[15.5px] font-extrabold">오늘 잔고 올리기</button>
-        ${now.pension ? `<button onclick="setIncludePension(${!state.includePension})" class="w-full text-[13px] font-bold text-blue-200 underline">${state.includePension ? `총잔액에서 연금 ${fmtKRW(now.pension)} 빼기` : `총잔액에는 퇴직연금 ${fmtKRW(now.pension)}을 뺐습니다 · 넣어서 보기`}</button>` : ''}`;
+        <button onclick="switchTab('update')" class="w-full py-3 rounded-xl bg-white text-[#1F4E78] text-[15.5px] font-extrabold">오늘 잔고 올리기</button>`;
     }
 
     function setHoldingsFilter(filter) {
@@ -1522,7 +1561,7 @@
       const pensionWrapper = document.getElementById('holdings-pension-wrapper');
 
       const showStocks = holdingsFilter !== 'pension';
-      const showPension = holdingsFilter === 'pension' || (holdingsFilter === 'all' && state.includePension);
+      const showPension = holdingsFilter === 'pension' || holdingsFilter === 'all';
       stocksWrapper.classList.toggle('hidden', !showStocks);
       pensionWrapper.classList.toggle('hidden', !showPension);
 
@@ -1841,7 +1880,7 @@
           <div class="px-4 py-3">
             <div class="flex items-baseline justify-between gap-2"><span class="text-[14px] font-extrabold text-[#1F4E78]">${x.date}</span><span class="text-[16px] font-extrabold text-slate-900">${fmtKRW(snapshotTotal(x))}</span></div>
             <div class="flex items-baseline justify-between gap-2 text-[13px] font-bold mt-0.5"><span class="text-slate-500">투자로 늘고 준 금액</span><span class="${c ? colorClass(c.gain) : 'text-slate-400'}">${c ? fmtKRW(c.gain, true) : '첫 기록'}</span></div>
-            <div class="text-[12.5px] text-slate-500 mt-0.5 leading-relaxed">주식 ${fmtManWon(x.stock)}${state.includePension ? ` · 연금 ${fmtManWon(x.pension)}` : ''} · 예수금 ${fmtManWon(x.cash)}${c && c.flow ? ' · 입출금 ' + fmtKRW(c.flow, true) : ''}${r.sells ? ' · 실현 ' + realizedText(r) : ''}</div>
+            <div class="text-[12.5px] text-slate-500 mt-0.5 leading-relaxed">주식 ${fmtManWon(x.stock)} · 연금 ${fmtManWon(x.pension)} · 예수금 ${fmtManWon(x.cash)}${c && c.flow ? ' · 입출금 ' + fmtKRW(c.flow, true) : ''}${r.sells ? ' · 실현 ' + realizedText(r) : ''}</div>
           </div>`;
       }).reverse().join('') + '</div>';
     }
@@ -2222,6 +2261,7 @@
       }
       saveUndo();
       next.forEach(x => Object.assign(x.h, { cost: x.cost, eval: x.eval, pnl: x.pnl }));
+      state.settings.adjKiwoom = 0;
       state.acctUpdated['키움 2계좌'] = date;
       recordSnapshot(date);
       saveState();
@@ -3508,7 +3548,10 @@
       });
       stagingRows.forEach(r => { const from = r.autoFrom || r.pickedFrom; if (from && from !== r.name) (state.aliases = state.aliases || {})[aliasKey(r.account, from)] = r.name; });
       state.uploads = state.uploads.concat(stagingHashes, updateMode === 'trade' ? [sig, ...stagingRows.filter(r => r.action !== 'hold').map(tradeSig)] : []).slice(-800);
-      if (updateMode === 'replace') accounts.forEach(a => { state.acctUpdated[a] = dateVal; });
+      if (updateMode === 'replace') accounts.forEach(a => {
+        state.acctUpdated[a] = dateVal;
+        state.settings[getAccountType(a) === 'pension' ? 'adjPension' : 'adjStock'] = 0;
+      });
       if (applyMoney) {
         const s = state.settings;
         s.realizedStock = (Number(s.realizedStock) || 0) + diffs.filter(d => d.counted).reduce((a, d) => a + d.realized, 0);
@@ -3735,8 +3778,8 @@
 
         const s = state.settings;
         XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet([
-          ['증권사 예수금', s.cashDeposit], ['저축액', s.cashSavings], ['대출', -s.debtLoan], ['김천돈', -s.debtGimcheon], ['연금 현금성 자금', s.pensionCash], ['주식 실현손익', s.realizedStock], ['연금 기간수익', s.realizedPension]
-        ].map(([항목, 금액]) => ({ 항목, 금액 }))), '저축·부채');
+          ['증권사 예수금', s.cashDeposit], ['저축액', s.cashSavings], ['대출', -s.debtLoan], ['김천돈', -s.debtGimcheon], ['연금 현금성 자금', s.pensionCash], ['기타 금액', s.etcAmount], ['주식 실현손익', s.realizedStock], ['연금 기간수익', s.realizedPension]
+        ].map(([항목, 금액]) => ({ 항목, 금액, 메모: 항목 === '기타 금액' ? state.etcMemo : '' }))), '저축·부채');
 
         XLSX.writeFile(wb, `이악물고레벨업_${state.lastUpdated}.xlsx`);
         showToast('엑셀 파일을 만들었습니다.');
