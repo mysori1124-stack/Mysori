@@ -178,7 +178,7 @@
       <!-- 자료가 없을 때만 보이는 안내 -->
       <div id="empty-guide" class="hidden bg-amber-50 border border-amber-300 rounded-2xl p-4 space-y-2.5">
         <p class="text-[14px] font-extrabold text-amber-900">이 기기에 저장된 자산 자료가 없습니다.</p>
-        <p class="text-[13px] text-amber-800 leading-relaxed">백업해 둔 JSON 파일을 불러오면 바로 보입니다. 다른 기기와 이으려면 「업데이트」의 「PC·휴대폰 연동」에서 연결해 주세요.</p>
+        <p class="text-[13px] text-amber-800 leading-relaxed">백업해 둔 JSON 파일을 불러오면 바로 보입니다.</p>
         <label class="inline-block cursor-pointer px-3.5 py-2 rounded-xl bg-[#1F4E78] text-white text-[13px] font-bold">
           JSON 불러오기
           <input type="file" accept=".json" class="hidden" onchange="importJSON(event)" />
@@ -331,7 +331,7 @@
 
         <div id="photo-box">
           <div class="flex items-center justify-between gap-2 mb-2">
-            <p class="text-[14px] font-extrabold text-slate-800">② 사진을 고르세요<span class="hidden md:inline text-[13px] font-bold text-slate-500"> · Ctrl+V로 붙여넣기도 됩니다</span></p>
+            <p class="text-[14px] font-extrabold text-slate-800">② 사진을 고르세요</p>
             <button type="button" onclick="toggleApiKeyBox()" id="btn-apikey-status">API 키 설정</button>
           </div>
           <div id="apikey-box" class="hidden mb-3 p-3 rounded-xl bg-white border border-indigo-200 space-y-2">
@@ -344,11 +344,11 @@
               <button type="button" onclick="saveGeminiApiKey()" class="px-4 rounded-xl bg-indigo-600 text-white text-[14px] font-bold whitespace-nowrap">저장</button>
             </div>
           </div>
-          <p class="text-[13px] text-slate-500 leading-relaxed mb-2">잔고와 예수금 화면은 <strong>잔고 사진</strong>에, 판 날의 실현손익 화면(판 날짜만 조회)은 <strong>실현손익 사진</strong>에 넣으세요. 둘 다 고른 뒤 「사진 읽기」를 한 번 누르면 됩니다. 사진은 구글로 전송되니 이름과 계좌번호는 가려 주세요.</p>
+          <p class="text-[13px] text-slate-500 leading-relaxed mb-2">잔고, 예수금, 매매 내역 화면은 <strong>잔고·매매 사진</strong>에, 판 날의 실현손익 화면(판 날짜만 조회)은 <strong>실현손익 사진</strong>에 넣으세요. 같은 계좌는 잔고나 매매 내역 중 하나만 올리세요. 사진을 고른 뒤 「사진 읽기」를 한 번 누르면 됩니다. 사진은 구글로 전송되니 이름과 계좌번호는 가려 주세요.</p>
           <div id="image-preview-list" class="flex flex-wrap gap-2 mb-2 empty:hidden"></div>
           <div class="grid grid-cols-2 gap-2">
             <label class="cursor-pointer flex items-center justify-center py-3 rounded-xl bg-white border-2 border-[#1F4E78] text-[#1F4E78] text-[15px] font-extrabold">
-              잔고 사진
+              잔고·매매 사진
               <input id="image-file-input" type="file" accept="image/*" multiple class="hidden" onchange="handleImageSelect(event)" />
             </label>
             <label class="cursor-pointer flex items-center justify-center py-3 rounded-xl bg-white border-2 border-amber-500 text-amber-800 text-[15px] font-extrabold">
@@ -446,9 +446,9 @@
         </div>
       </div>
 
-      <!-- PC·휴대폰 연동 -->
-      <div class="bg-white p-4 rounded-2xl shadow-sm border border-slate-200/80 space-y-3">
-        <h3 class="text-[15px] font-extrabold text-slate-800">PC·휴대폰 연동</h3>
+      <!-- 기기 연동: 이미 연결해 둔 기기에서만 보입니다 -->
+      <div id="sync-card" class="hidden bg-white p-4 rounded-2xl shadow-sm border border-slate-200/80 space-y-3">
+        <h3 class="text-[15px] font-extrabold text-slate-800">기기 연동</h3>
         <p id="sync-status" class="text-[13px] font-bold text-slate-600 leading-relaxed"></p>
         <div id="sync-form" class="space-y-2.5">
           <textarea id="sync-info" rows="3" oninput="syncInfoChanged()" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="PC: firebaseConfig 전체 붙여넣기 / 휴대폰: 연결 코드 붙여넣기" class="w-full border border-slate-300 focus:border-[#1F4E78] focus:outline-none rounded-xl px-3.5 py-2.5 text-[16px] text-slate-800"></textarea>
@@ -579,6 +579,7 @@
         cashSavings: 0,
         cashDeposit: 0,
         pensionCash: 0, // 퇴직연금 안의 현금성 자금
+        usdRate: 0,     // 달러 화면을 원화로 바꿀 때 마지막으로 쓴 환율
       },
       holdings: [],
       history: [],
@@ -610,6 +611,8 @@
     let stagingDepositAccounts = [];
     let storyView = 'trade';
     let toastTimer = null;
+    let saveFailedAt = 0;
+    let stagingTotals = []; // 사진에 보이는 평가금액 합계 (읽은 줄의 합과 비교)
 
     function deepClone(obj) {
       return JSON.parse(JSON.stringify(obj));
@@ -647,7 +650,7 @@
       s.cashByAccount = map(raw.cashByAccount, num);
       s.cashAsOf = map(raw.cashAsOf, date);
       s.acctUpdated = map(raw.acctUpdated, date);
-      s.uploads = (Array.isArray(raw.uploads) ? raw.uploads : []).map(String).slice(-400);
+      s.uploads = (Array.isArray(raw.uploads) ? raw.uploads : []).map(String).slice(-800);
       s.lastBackup = date(raw.lastBackup);
       s.aliases = map(raw.aliases, v => String(v ?? '')); // 사진에서 읽힌 이름 → 저장된 종목 이름
       // 처음 여는 기존 자료는 기준일 잔액을 첫 기록으로 남겨, 다음 날부터 비교할 수 있게 합니다.
@@ -823,6 +826,7 @@
         syncTouched();
       } catch (e) {
         console.error('로컬 데이터 저장 실패:', e);
+        saveFailedAt = Date.now();
         showToast('이 기기에 저장하지 못했습니다. 저장 공간을 확인하고 백업해 주세요.', 'error');
       }
     }
@@ -873,7 +877,8 @@
     function parseNumber(val) {
       if (typeof val === 'number') return isFinite(val) ? val : 0;
       const s = String(val ?? '').trim().replace(/[−－–—]/g, '-');
-      const num = parseFloat(s.replace(/[^0-9.]/g, ''));
+      // 「1,234 (-3.2%)」처럼 숫자가 둘이면 앞의 것만 읽습니다.
+      const num = parseFloat((s.match(/\d[\d,]*(?:\.\d+)?|\.\d+/) || [''])[0].replace(/,/g, ''));
       if (isNaN(num)) return 0;
       const negative = /^[^0-9]*-/.test(s) || /[0-9]\s*원?\s*-$/.test(s) || /[▼▽]/.test(s) || /^\(.*\)$/.test(s);
       return negative ? -num : num;
@@ -1093,13 +1098,14 @@
     function showToast(msg, type = 'info') {
       const el = document.getElementById('toast');
       if (!el) return;
+      if (type !== 'error' && Date.now() - saveFailedAt < 1500) return; // 저장 실패 안내를 덮지 않습니다
       el.textContent = msg;
       el.className = `fixed top-16 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-xl shadow-lg text-xs font-bold text-white transition-all w-max max-w-[90vw] text-center ${
         type === 'error' ? 'bg-red-600' : 'bg-[#1F4E78]'
       }`;
       el.classList.remove('hidden');
       clearTimeout(toastTimer);
-      toastTimer = setTimeout(() => el.classList.add('hidden'), 2800);
+      toastTimer = setTimeout(() => el.classList.add('hidden'), Math.min(9000, Math.max(2800, String(msg).length * 90)));
     }
 
     function openConfirmModal(title, message, onOk) {
@@ -1129,6 +1135,7 @@
        ========================================================================= */
     function switchTab(tab) {
       currentTab = tab;
+      if (heroEdit) closeHeroEdit();
       document.querySelectorAll('.tab-section').forEach(sec => sec.classList.add('hidden'));
       const activeSec = document.getElementById(`tab-${tab}`);
       if (activeSec) activeSec.classList.remove('hidden');
@@ -1386,6 +1393,41 @@
         .filter(a => state.acctUpdated[a] !== date);
     }
 
+    // 총잔액 카드에서 예수금·저축액·부채를 바로 고치기
+    let heroEdit = false;
+    const HERO_FIELDS = [['cashDeposit', '증권사 예수금'], ['cashSavings', '저축액'], ['debtLoan', '부채 · 대출'], ['debtGimcheon', '부채 · 김천돈']];
+
+    function openHeroEdit(key) {
+      heroEdit = true;
+      renderHero();
+      const el = document.getElementById('hero-' + key);
+      el?.focus();
+      el?.select?.();
+    }
+
+    function closeHeroEdit() {
+      heroEdit = false;
+      renderHero();
+    }
+
+    function saveHeroEdit() {
+      const next = {};
+      HERO_FIELDS.forEach(([k]) => { next[k] = Math.abs(Math.round(parseNumber(document.getElementById('hero-' + k).value))); });
+      heroEdit = false;
+      if (HERO_FIELDS.every(([k]) => next[k] === (Number(state.settings[k]) || 0))) {
+        renderHero();
+        showToast('바뀐 금액이 없습니다.');
+        return;
+      }
+      saveUndo();
+      const cashChanged = next.cashDeposit !== (Number(state.settings.cashDeposit) || 0);
+      Object.assign(state.settings, next);
+      if (cashChanged && state.lastUpdated) recordSnapshot(state.lastUpdated);
+      saveState();
+      renderAll();
+      showToast('고친 금액을 저장했습니다.');
+    }
+
     function renderHero() {
       const hero = document.getElementById('overview-hero');
       const alertBox = document.getElementById('backup-alert');
@@ -1398,6 +1440,21 @@
       alertBox.classList.toggle('flex', needBackup);
       document.getElementById('backup-text').textContent = days === null ? '아직 이 앱에서 백업한 적이 없습니다.' : `마지막 백업 후 ${days}일이 지났습니다.`;
       if (!has) return;
+      if (heroEdit) {
+        if (document.getElementById('hero-form')) return; // 적는 중에는 지우지 않습니다
+        hero.innerHTML = `
+          <div id="hero-form" class="space-y-3">
+            <div class="text-[16px] font-extrabold">금액 직접 고치기</div>
+            ${HERO_FIELDS.map(([k, label]) => `<label class="block text-[13.5px] font-bold text-blue-100">${label} (원)
+              <input id="hero-${k}" type="text" inputmode="numeric" value="${fmtNum(state.settings[k])}" oninput="formatMoneyInput(this, false)" class="mt-1 w-full rounded-xl px-3.5 py-2.5 bg-white text-slate-900 text-[17px] font-extrabold text-right focus:outline-none" /></label>`).join('')}
+            <p class="text-[12.5px] text-blue-200 leading-relaxed">부채는 - 없이 적으세요. 증권 계좌에 돈을 넣거나 뺀 것이면 여기 말고 「매매 스토리 > 입출금」에 적어야 투자 손익과 섞이지 않습니다.</p>
+            <div class="grid grid-cols-2 gap-2">
+              <button onclick="closeHeroEdit()" class="py-3 rounded-xl bg-white/15 text-white text-[15px] font-extrabold">취소</button>
+              <button onclick="saveHeroEdit()" class="py-3 rounded-xl bg-white text-[#1F4E78] text-[15px] font-extrabold">저장</button>
+            </div>
+          </div>`;
+        return;
+      }
 
       const now = makeSnapshot(state, today);
       const change = snapshotChange(state.snapshots.length - 1);
@@ -1405,6 +1462,12 @@
       const left = pendingAccounts(today);
       const pensionCash = Number(state.settings.pensionCash) || 0;
       const row = (label, value, cls = '') => `<div class="flex justify-between gap-2"><span class="text-blue-200">${label}</span><span class="font-extrabold ${cls}">${value}</span></div>`;
+      const st = state.settings;
+      const num = k => Number(st[k]) || 0;
+      const debt = num('debtLoan') + num('debtGimcheon');
+      const net = snapshotTotal(now) + num('cashSavings') - debt;
+      const editRow = (key, label, value) => `<button type="button" onclick="openHeroEdit('${key}')" class="w-full flex justify-between items-baseline gap-2 py-0.5 text-left"><span class="text-blue-200">${label}</span><span class="font-extrabold underline decoration-dotted underline-offset-4">${value}</span></button>`;
+      const minus = v => (v ? '-' : '') + fmtKRW(v);
       hero.innerHTML = `
         <div>
           <div class="text-[13px] font-bold text-blue-200">총잔액 (주식${state.includePension ? ' + 연금' : ''} + 예수금${state.includeKiwoom ? ' + 키움' : ''})</div>
@@ -1415,8 +1478,21 @@
         </div>
         <div class="bg-white/10 rounded-xl p-3 space-y-1.5 text-[13.5px]">
           ${state.includePension ? row('주식 평가액', fmtKRW(now.stock)) : ''}
-          ${row('증권사 예수금', fmtKRW(now.cash))}
           ${state.includePension ? row('연금 ETF 평가액', fmtKRW(now.pension - pensionCash)) + row('연금 현금성 자금', pensionCash ? fmtKRW(pensionCash) : '<button onclick="openSettingsModal()" class="underline">아직 없음 · 넣기</button>') : ''}
+          ${state.includePension ? '' : row('주식 평가액', fmtKRW(now.stock))}
+          ${state.includeKiwoom ? row('키움 평가액', fmtKRW(now.kiwoom)) : ''}
+          ${editRow('cashDeposit', '증권사 예수금', fmtKRW(now.cash))}
+        </div>
+        <div class="bg-white/10 rounded-xl p-3 space-y-1.5 text-[13.5px]">
+          ${editRow('cashSavings', '저축액', fmtKRW(num('cashSavings')))}
+          ${editRow('debtLoan', '부채 · 대출', minus(num('debtLoan')))}
+          ${editRow('debtGimcheon', '부채 · 김천돈', minus(num('debtGimcheon')))}
+          ${row('부채 합계', minus(debt))}
+          <div class="flex justify-between items-baseline gap-2 pt-2 border-t border-white/20"><span class="text-[14px] font-extrabold">순자산</span><span class="text-[20px] font-extrabold">${fmtKRW(net)}</span></div>
+          <p class="text-[12px] text-blue-200">총잔액 + 저축액 - 부채</p>
+          <button type="button" onclick="openHeroEdit('cashSavings')" class="w-full py-2.5 rounded-xl bg-white/15 text-white text-[14px] font-extrabold">금액 직접 고치기</button>
+        </div>
+        <div class="bg-white/10 rounded-xl p-3 space-y-1.5 text-[13.5px]">
           ${row('오늘 실현손익', day.sells ? realizedText(day) : '매도 없음')}
           ${row('오늘 안 올린 계좌', left.length ? escapeHtml(left.join(', ')) : '모두 올렸습니다', 'text-right')}
         </div>
@@ -2180,7 +2256,8 @@
     function changeStagingAccount(newAcct) {
       if (!newAcct || !stagingRows.length) return;
       const realizedNames = Object.entries(stagingRealized).map(([k, v]) => [k.split('::')[1], v]);
-      stagingRows = matchByNumbers(stagingRows.map(r => ({ ...r, account: newAcct, name: normalizeStockName(r.raw || r.name, newAcct), isNew: false, autoFrom: undefined, pickedFrom: undefined, seenAccount: '', guessed: false }))).rows;
+      const moved = stagingRows.map(r => ({ ...r, account: newAcct, name: normalizeStockName(r.raw || r.name, newAcct), isNew: false, autoFrom: undefined, pickedFrom: undefined, seenAccount: '', guessed: false }));
+      stagingRows = updateMode === 'trade' ? moved : matchByNumbers(moved).rows;
       const oldAcct = Object.keys(stagingDeposits)[0];
       if (oldAcct) stagingDeposits = { [newAcct]: stagingDeposits[oldAcct] };
       stagingRealized = {};
@@ -2232,7 +2309,16 @@
     async function fetchWithBackoff(url, options, maxRetries = 4) {
       let delay = 1000;
       for (let attempt = 0; attempt <= maxRetries; attempt++) {
-        const res = await fetch(url, options);
+        const stop = new AbortController();
+        const timer = setTimeout(() => stop.abort(), 120000);
+        let res;
+        try {
+          res = await fetch(url, { ...options, signal: stop.signal });
+        } catch (e) {
+          throw new Error(stop.signal.aborted ? '2분 동안 답이 없어 멈췄습니다. 사진 수를 줄여 다시 눌러 주세요.' : '인터넷 연결을 확인하고 다시 눌러 주세요.');
+        } finally {
+          clearTimeout(timer);
+        }
         if (res.ok || (res.status !== 429 && res.status < 500)) {
           return res;
         }
@@ -2278,7 +2364,7 @@
         return `
           <div class="relative w-14 h-14 rounded-lg overflow-hidden border border-slate-200 shadow-sm">
             <img src="${url}" alt="미리보기" onload="window.URL.revokeObjectURL(this.src)" class="w-full h-full object-cover" />
-            <span class="absolute bottom-0 inset-x-0 text-center text-[11px] font-bold text-white ${realizedFiles.has(file) ? 'bg-amber-700' : 'bg-[#1F4E78]'}">${realizedFiles.has(file) ? '손익' : '잔고'}</span>
+            <span class="absolute bottom-0 inset-x-0 text-center text-[11px] font-bold text-white ${realizedFiles.has(file) ? 'bg-amber-700' : 'bg-[#1F4E78]'}">${realizedFiles.has(file) ? '손익' : '잔고·매매'}</span>
             <button type="button" onclick="removeSelectedImage(${idx})" class="absolute top-0 right-0 w-6 h-6 rounded-full bg-slate-900/75 text-white text-[14px] leading-none flex items-center justify-center">&times;</button>
           </div>
         `;
@@ -2314,22 +2400,36 @@
       return h.toString(16) + '-' + bytes.length;
     }
 
-    // 큰 사진만 줄여 보냅니다. 글자가 뭉개지지 않게 긴 쪽 3000px까지 둡니다.
-    async function imagePart(file) {
-      if (file.size > 3.5 * 1024 * 1024) {
-        try {
-          const img = await createImageBitmap(file);
-          const k = Math.min(1, 3000 / Math.max(img.width, img.height));
+    // 길게 이어 찍은 캡처는 글자가 뭉개지지 않게 조금씩 겹쳐 나눠 보내고, 큰 사진은 용량만 줄입니다.
+    async function imageParts(file) {
+      const plain = async () => [{ inlineData: { mimeType: file.type || 'image/png', data: await fileToBase64(file) } }];
+      let img;
+      try {
+        img = await createImageBitmap(file);
+      } catch (e) {
+        return plain();
+      }
+      const long = img.height > img.width * 3;
+      if (!long && file.size <= 1.5 * 1024 * 1024) return plain();
+      try {
+        const k = Math.min(1, (long ? 1400 : 3000) / (long ? img.width : Math.max(img.width, img.height)));
+        const tall = long ? Math.round(img.width * 2.2) : img.height;
+        const step = long ? Math.round(tall * 0.9) : tall;
+        const out = [];
+        for (let y = 0; y < img.height; y += step) {
+          const h = Math.min(tall, img.height - y);
           const c = document.createElement('canvas');
           c.width = Math.round(img.width * k);
-          c.height = Math.round(img.height * k);
-          c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
-          return { inlineData: { mimeType: 'image/jpeg', data: c.toDataURL('image/jpeg', 0.92).split(',')[1] } };
-        } catch (e) {
-          console.error('사진 줄이기 실패, 원본으로 보냅니다:', e);
+          c.height = Math.round(h * k);
+          c.getContext('2d').drawImage(img, 0, y, img.width, h, 0, 0, c.width, c.height);
+          out.push({ inlineData: { mimeType: 'image/jpeg', data: c.toDataURL('image/jpeg', 0.92).split(',')[1] } });
+          if (y + h >= img.height) break;
         }
+        return out;
+      } catch (e) {
+        console.error('사진 줄이기 실패, 원본으로 보냅니다:', e);
+        return plain();
       }
-      return { inlineData: { mimeType: file.type || 'image/png', data: await fileToBase64(file) } };
     }
 
     const GEMINI_MODELS = ['gemini-3.6-flash', 'gemini-flash-latest']; // 앞 모델이 없어지면 다음 모델로
@@ -2363,6 +2463,57 @@
       return JSON.parse(text.replace(/```json|```/g, '').trim() || '{}');
     }
 
+    /* 달러만 보이는 화면: 사진의 달러 금액을 남겨 두고 환율을 곱해 원화로 바꿉니다. */
+    const isUsd = x => /^(USD|\$|달러)$/i.test(String(x.currency ?? '').trim());
+    const rateOk = v => v >= 500 && v <= 3000;
+    const inWon = usd => {
+      const rate = rateOk(state.settings.usdRate) ? state.settings.usdRate : 0;
+      return Object.fromEntries(Object.entries(usd).map(([k, v]) => [k, v * rate]));
+    };
+    const needsRate = () => stagingRows.some(r => r.usd) && !rateOk(state.settings.usdRate);
+
+    // 화면에 안 보이는 값을 보이는 값으로 채웁니다.
+    function rowMoney(v, isTrade) {
+      let cost = Math.round(v.cost), evalVal = Math.round(v.eval);
+      const seenPnl = Math.round(parseNumber(v.pnl));
+      if (isTrade) return { cost, eval: evalVal, pnl: 0 };
+      if (!cost && evalVal && seenPnl) cost = Math.max(0, evalVal - seenPnl);
+      if (!evalVal && cost && seenPnl) evalVal = Math.max(0, cost + seenPnl);
+      return { cost, eval: evalVal, pnl: cost && evalVal && !seenPnl ? evalVal - cost : parsePnl(v.pnl, cost, evalVal) };
+    }
+
+    // 원금과 손익이 모두 안 보이는 잔고 화면: 수량이 그대로면 지난번 원금을 씁니다.
+    function keepCost(r) {
+      const prev = !r.cost && r.eval && heldRow(r.account, r.name);
+      if (prev && prev.cost > 0 && roundQty(prev.qty) === roundQty(r.qty)) { r.cost = prev.cost; r.pnl = r.eval - prev.cost; }
+    }
+
+    function setUsdRate(val) {
+      const rate = parseNumber(val);
+      if (!rateOk(rate)) { showToast('환율을 1달러에 몇 원인지 적어 주세요. 예: 1,334.8', 'error'); return; }
+      state.settings.usdRate = rate;
+      saveState();
+      stagingRows.forEach(r => {
+        if (!r.usd) return;
+        Object.assign(r, rowMoney(inWon(r.usd), updateMode === 'trade'));
+        if (updateMode !== 'trade') keepCost(r);
+      });
+      renderStaging();
+    }
+
+    // 매매 한 줄의 지문: 이미 저장한 체결이 새 사진에 또 찍혔는지 알아봅니다.
+    function tradeSig(r) {
+      return 'r:' + [r.date || document.getElementById('update-date').value, r.account, r.name, r.action, r.qty, r.usd ? '$' + r.usd.cost : r.cost || r.eval].join('|');
+    }
+
+    // 고른 날짜의 매매가 아닌 줄 (미국장은 우리 날짜로 다음 날 올리므로 하루 앞까지 괜찮습니다)
+    function otherDay(r) {
+      const day = document.getElementById('update-date').value;
+      if (!r.date || !day || r.date === day) return false;
+      const before = new Date(new Date(day + 'T00:00:00Z').getTime() - 86400000).toISOString().slice(0, 10);
+      return !(getAccountType(r.account) === 'us' && r.date === before);
+    }
+
     async function analyzeImagesWithGemini(force = false) {
       if (!selectedImageFiles.length || !requireAccount()) return;
       const btn = document.getElementById('btn-analyze-images');
@@ -2384,14 +2535,16 @@
 
         const prompt = `당신은 한국 증권사 앱 화면 캡처에서 숫자를 정확히 옮기는 전문가입니다.
 여러 장이면 같은 계좌의 화면을 나눠 찍은 것일 수 있습니다. 아래 모양의 JSON 객체 하나로만 응답하세요.
-{"items": [{"image": 몇 번째 사진인지(1부터), "screenType": "balance"(잔고 화면) 또는 "trade"(체결/매매내역 화면) 또는 "realized"(실현손익 화면), "action": "buy" 또는 "sell"(잔고 화면이면 "hold"), "account": "화면에 보이는 계좌명 또는 빈 글자", "name": "종목명 또는 해외 티커", "qty": 수량(소수점 주식은 소수 그대로), "cost": 매수원금 총액 또는 체결금액 총액(원), "eval": 평가금액 총액(원), "pnl": 평가손익(원)}],
+{"items": [{"image": 몇 번째 사진인지(1부터), "screenType": "balance"(잔고 화면) 또는 "trade"(체결/매매내역 화면) 또는 "realized"(실현손익 화면), "action": "buy" 또는 "sell"(잔고 화면이면 "hold"), "account": "화면에 보이는 계좌명 또는 빈 글자", "name": "종목명 또는 해외 티커", "qty": 수량(소수점 주식은 소수 그대로), "currency": 이 줄 금액이 달러면 "USD", 원이면 "KRW", "cost": 매수원금 총액 또는 체결(약정)금액 총액, "price": 1주 체결단가(체결/매매내역 화면만, 없으면 0), "eval": 평가금액 총액, "pnl": 평가손익, "date": "매매일 YYYY-MM-DD(체결/매매내역 화면에 보일 때만, 없으면 빈 글자)"}],
  "deposits": [{"account": "계좌명 또는 빈 글자", "amount": 예수금(원)}],
- "realized": [{"account": "계좌명 또는 빈 글자", "name": "종목명 또는 해외 티커", "amount": 실현손익(원)}]}
+ "realized": [{"image": 몇 번째 사진인지, "account": "계좌명 또는 빈 글자", "name": "종목명 또는 해외 티커", "currency": "KRW" 또는 "USD", "amount": 실현손익}],
+ "totals": [{"account": "계좌명 또는 빈 글자", "eval": 잔고 화면에 보이는 주식 평가금액 합계(원, 예수금이 섞인 총자산은 아님)}]}
 규칙:
 1. 화면에 보이는 숫자만 옮기고, 안 보이는 값은 추측하지 말고 0으로 두세요. 쉼표와 단위는 빼고 숫자만 적으세요.
 2. 손실은 반드시 음수로 적으세요. 파란색, ▼, 괄호, - 표시는 손실입니다.
 3. 화면이 겹쳐 같은 종목이 두 장에 나오면 한 번만 적으세요. 합계 행은 빼세요.
-4. 원화와 달러가 함께 있으면 원화를 적으세요. 1주 단가가 아니라 총액을 적으세요.
+4. 원화와 달러가 함께 있으면 원화를 적고 currency는 KRW로 하세요. 달러만 보이면 직접 환산하지 말고 달러 숫자를 소수까지 그대로 적고 currency를 USD로 하세요. cost와 eval에는 1주 단가가 아니라 총액을 적으세요. 체결 화면에 총액이 없으면 cost는 0으로 두고 price만 적으세요.
+   체결된 것만 적고 미체결, 취소, 정정, 예약 주문은 빼세요. 같은 종목이 여러 번 체결되었으면 체결된 줄마다 따로 적으세요. totals는 합계가 보일 때만 적고 계산하지 마세요.
 5. deposits는 원화 예수금이 보일 때만 적으세요. D+2 예수금(추정예수금)이 있으면 그 값을, 없으면 예수금을 적으세요. 총자산, 주문가능금액, 출금가능금액은 예수금이 아닙니다. 없으면 빈 배열입니다.
 6. 퇴직연금 화면의 "전일 평가액"은 eval입니다. "오늘 매수"와 현금성자산은 items에 넣지 마세요. 종목별 평가손익만 있고 평가금액이 없으면 eval은 0으로 두세요.
 7. 해외 종목의 name은 한글 이름 없이 티커만 적으세요(예: MRVL). 티커가 안 보일 때만 화면의 이름을 그대로 적으세요.
@@ -2399,13 +2552,15 @@
         const heldNames = Array.from(new Set(state.holdings.filter(h => h.type !== 'kiwoom' && (selectedAccount === '__ALL__' || h.account === selectedAccount)).map(h => h.name)));
         const heldHint = heldNames.length ? `\n이미 가진 종목 이름: ${heldNames.join(' / ')}\n화면의 종목이 이 중 하나와 확실히 같은 종목이면 위 이름을 글자 그대로 적으세요. 보통주와 우선주처럼 이름만 비슷한 다른 종목은 합치지 말고, 화면에 없는 종목은 적지 마세요.` : '';
 
-        const marked = files.map((f, i) => (realizedFiles.has(f) ? i + 1 : 0)).filter(Boolean);
+        // 긴 캡처는 여러 장으로 나뉘므로, 보낸 장 번호마다 원래 사진을 기억합니다.
+        const pics = [], from = [];
+        for (const f of files) for (const p of await imageParts(f)) { pics.push(p); from.push(f); }
+        const marked = from.map((f, i) => (realizedFiles.has(f) ? i + 1 : 0)).filter(Boolean);
+        const fileNo = v => files.indexOf(from[Number(v) - 1]) + 1;
         const hint = marked.length ? `\n8. ${marked.join(', ')}번째 사진은 실현손익 화면입니다. 이 사진에서는 realized만 적고 items와 deposits는 만들지 마세요.` : '';
-        const parts = [{ text: prompt + heldHint + hint }];
-        for (const f of files) parts.push(await imagePart(f));
-        let answer = await askGemini(parts);
+        let answer = await askGemini([{ text: prompt + heldHint + hint }, ...pics]);
         // 실현손익 사진만 골랐으면 잔고로 잘못 읽은 줄은 쓰지 않습니다.
-        if (marked.length === files.length) answer = { realized: Array.isArray(answer) ? [] : answer.realized };
+        if (marked.length === from.length) answer = { realized: Array.isArray(answer) ? [] : answer.realized };
 
         const list = v => (Array.isArray(v) ? v.filter(x => x && typeof x === 'object') : []);
         const allItems = list(Array.isArray(answer) ? answer : answer.items)
@@ -2416,9 +2571,13 @@
         const items = hasBalance ? allItems.filter(x => !isTradeRow(x)) : allItems;
         const droppedTrades = allItems.length - items.length;
         const deposits = list(answer.deposits);
-        const realized = list(answer.realized);
+        // 겹쳐 찍힌 두 사진에 같은 종목·같은 금액이 있으면 한 번만 씁니다.
+        const allRealized = list(answer.realized);
+        const usdRealized = allRealized.filter(x => isUsd(x)).length;
+        const realized = allRealized.filter(x => !isUsd(x)).filter((x, i, a) => !a.slice(0, i).some(y =>
+          nameKey(y.name) === nameKey(x.name) && String(y.account ?? '') === String(x.account ?? '') && parseNumber(y.amount) === parseNumber(x.amount) && Number(y.image) !== Number(x.image)));
         if (!items.length && !deposits.length && !realized.length) {
-          showToast('사진에서 읽을 내용을 찾지 못했습니다.', 'error');
+          showToast(usdRealized ? '실현손익이 달러로만 보입니다. 원화 금액이 나오는 화면을 올려 주세요.' : '사진에서 읽을 내용을 찾지 못했습니다.', 'error');
           return;
         }
 
@@ -2427,22 +2586,22 @@
         selectedImageFiles = pictures;
         renderImagePreviews();
         stagingHashes = Array.from(byHash.keys());
+        stagingTotals = hasBalance ? list(answer.totals).map(x => Math.round(parseNumber(x.eval))).filter(v => v > 0) : [];
 
         const isTrade = items.length > 0 && !hasBalance;
         setUpdateMode(isTrade ? 'trade' : 'replace');
         let rows = items.map(x => {
           // 직접 고른 계좌가 먼저이고, 없으면 사진에서 읽은 계좌를 씁니다.
           const account = selectedAccount !== '__ALL__' ? selectedAccount : matchAccountHint(x.account);
-          let cost = Math.abs(Math.round(parseNumber(x.cost)));
-          const evalVal = Math.abs(Math.round(parseNumber(x.eval)));
-          // 원금이 안 나오는 화면은 평가액에서 손익을 빼서 구합니다.
-          if (!isTrade && !cost && evalVal) cost = Math.max(0, evalVal - Math.round(parseNumber(x.pnl)));
+          const qty = roundQty(parseNumber(x.qty));
+          const seen = { cost: Math.abs(parseNumber(x.cost)) || (isTrade ? Math.abs(parseNumber(x.price) * qty) : 0), eval: Math.abs(parseNumber(x.eval)), pnl: x.pnl };
+          const usd = isUsd(x) && getAccountType(account || matchAccountHint(x.account) || '삼성 해외01') === 'us' ? { ...seen, pnl: parseNumber(x.pnl) } : null;
           return {
-            account, raw: String(x.name ?? '').trim(), image: Number(x.image) || 0,
+            account, raw: String(x.name ?? '').trim(), image: fileNo(x.image), usd, date: /^\d{4}-\d{2}-\d{2}$/.test(String(x.date ?? '')) ? String(x.date) : '',
             seenAccount: matchAccountHint(x.account),
             action: x.action === 'sell' ? 'sell' : x.action === 'buy' ? 'buy' : 'hold',
             name: normalizeStockName(x.name, account),
-            qty: roundQty(parseNumber(x.qty)), cost, eval: evalVal, pnl: parsePnl(x.pnl, cost, evalVal)
+            qty, ...rowMoney(usd ? inWon(usd) : seen, isTrade)
           };
         }).filter(r => r.name);
         // 이름만 있고 금액과 수량이 모두 없는 줄은 0으로 덮지 않게 뺍니다.
@@ -2474,6 +2633,7 @@
         if (!isTrade) rows.forEach(r => {
           const prev = !r.qty && state.holdings.find(h => h.account === r.account && h.name === r.name);
           if (prev) { r.qty = prev.qty; r.qtyKept = true; }
+          keepCost(r);
         });
 
         // 겹쳐 찍힌 화면: 계좌·종목·수량·원금이 같으면 한 번만 셉니다.
@@ -2509,6 +2669,7 @@
         realized.forEach(x => {
           const a = accountOf(x.account);
           if (!a || !x.name) { skipped += 1; return; }
+          if (getAccountType(a) === 'us' && Math.abs(parseNumber(x.amount)) % 1) { skipped += 1; return; } // 소수점이 있으면 달러입니다
           const k = a + '::' + normalizeStockName(x.name, a);
           realizedRows[k] = (realizedRows[k] || 0) + Math.round(parseNumber(x.amount));
         });
@@ -2533,7 +2694,7 @@
         stagingRealized = realizedRows;
         renderStaging();
         document.getElementById('staging-section').scrollIntoView?.({ behavior: 'smooth' });
-        showToast(`${rows.length}개 종목을 읽었습니다. 숫자를 확인해 주세요.${overlap ? ` 겹친 ${overlap}줄은 뺐습니다.` : ''}${empty ? ` 금액이 안 보이는 ${empty}줄은 뺐습니다.` : ''}${skipped ? ` 계좌를 모르는 ${skipped}건은 넣지 않았습니다.` : ''}${droppedTrades ? ` 잔고 사진이 있어 매매 내역 ${droppedTrades}줄은 뺐습니다. 다른 계좌 것이면 따로 올려 주세요.` : ''}${kiwoomCount ? ' 키움은 계좌에서 「키움 2계좌」를 골라 합계만 적어 주세요.' : ''}`);
+        showToast(`${rows.length}개 종목을 읽었습니다. 숫자를 확인해 주세요.${overlap ? ` 겹친 ${overlap}줄은 뺐습니다.` : ''}${empty ? ` 금액이 안 보이는 ${empty}줄은 뺐습니다.` : ''}${skipped ? ` 계좌를 모르거나 달러인 ${skipped}건은 넣지 않았습니다.` : ''}${usdRealized ? ' 달러 실현손익은 넣지 않았습니다. 원화 화면을 올려 주세요.' : ''}${droppedTrades ? ` 잔고 사진이 있어 매매 내역 ${droppedTrades}줄은 뺐습니다. 다른 계좌 것이면 따로 올려 주세요.` : ''}${kiwoomCount ? ' 키움은 계좌에서 「키움 2계좌」를 골라 합계만 적어 주세요.' : ''}`);
       } catch (err) {
         console.error(err);
         showToast(err instanceof SyntaxError ? '사진을 읽은 결과가 깨졌습니다. 다시 눌러 주세요.' : err.message || '사진을 읽는 중 오류가 났습니다.', 'error');
@@ -2594,7 +2755,7 @@
         + '\n\n이대로 적을까요?', () => {
           saveUndo();
           plan.forEach(p => setItemRealized(p.it, p.part));
-          state.uploads = state.uploads.concat(stagingHashes).slice(-400);
+          state.uploads = state.uploads.concat(stagingHashes).slice(-800);
           saveState();
           clearStaging();
           renderAll();
@@ -2614,6 +2775,8 @@
       if (updateMode === 'trade') {
         if (r.action === 'hold') w.push('매수인지 매도인지 골라 주세요');
         const same = stagingRows.filter(x => ['account', 'action', 'name', 'qty', 'cost'].every(k => x[k] === r[k])).length;
+        if (otherDay(r)) w.push(`사진의 매매일이 ${r.date}입니다. 이미 반영한 날의 매매면 이 줄을 지워 주세요`);
+        if (r.action !== 'hold' && state.uploads.includes(tradeSig(r))) w.push('이미 저장한 매매와 똑같습니다. 다시 저장하면 두 번 계산됩니다');
         if (r.name && same > 1) w.push('같은 줄이 또 있습니다. 두 번 거래한 것이 아니면 하나를 지우세요');
         return w;
       }
@@ -2651,7 +2814,7 @@
           <input type="${type}" ${type === 'number' ? 'step="any"' : ''} value="${escapeHtml(value)}" onchange="updateStagingField(${idx}, '${key}', this.value)" class="field mt-0.5 ${type === 'number' ? 'text-right' : ''}" /></label>`;
       // 새로 샀거나 더 샀거나 판 종목, 확인이 필요한 줄만 보여 주고 나머지는 접어 둡니다.
       const isChanged = r => {
-        if (isTrade) return r.action === 'buy' || r.action === 'sell';
+        if (isTrade) return r.action === 'buy' || r.action === 'sell' || Boolean(r.date); // 사고판 것을 못 읽은 매매 줄도 보여 줍니다
         const prev = state.holdings.find(h => h.account === r.account && h.name === r.name);
         if (!prev || r.autoFrom || r.pickedFrom) return true;
         const qty = stagingRows.filter(x => x.account === r.account && x.name === r.name).reduce((a, x) => a + (Number(x.qty) || 0), 0);
@@ -2660,7 +2823,7 @@
       const shown = [], folded = [];
       stagingRows.forEach((r, idx) => {
         const changed = isChanged(r);
-        const w = isTrade && !changed ? [] : rowWarnings(r);
+        const w = isTrade && !changed && !r.date && !r.usd && !r.cost ? [] : rowWarnings(r);
         const html = (() => {
         const open = w.length > 0 || isTrade;
         const asking = needsPick(r);
@@ -2682,6 +2845,7 @@
               <span class="text-right text-[13px] font-bold text-slate-600 whitespace-nowrap">${fmtQty(r.qty)}주 · ${fmtNum(isTrade ? r.cost || r.eval : r.eval)}원 ▾</span>
             </summary>
             <div class="px-3 pb-3 space-y-2">
+              ${r.usd ? `<p class="text-[13px] font-bold text-slate-600">사진 금액 $${(isTrade ? r.usd.cost : r.usd.eval).toLocaleString('en-US', { maximumFractionDigits: 2 })}</p>` : ''}
               ${w.length ? `<p class="text-[13px] font-bold text-amber-900 leading-relaxed">${escapeHtml(w.join('. '))}.</p>` : ''}
               ${picker}
               ${stagingMultiAccount ? field(idx, 'account', '계좌', r.account, 'text') : ''}
@@ -2704,7 +2868,13 @@
       const emptyNote = isTrade
         ? '이번에 읽은 사진에는 매수·매도 내역이 없습니다. 잔고 화면을 올리셨다면 위의 「잔고 화면」을 눌러 주세요.'
         : '새로 사거나 판 종목이 없습니다.';
-      document.getElementById('staging-list').innerHTML =
+      const readSum = stagingRows.reduce((a, r) => a + (Number(r.eval) || 0), 0);
+      const seenSum = stagingTotals.reduce((a, v) => a + v, 0);
+      const notes = (stagingRows.some(r => r.usd) ? `<label class="block p-3 rounded-xl border-2 ${needsRate() ? 'border-red-400 bg-red-50' : 'border-slate-200 bg-slate-50'} text-[13px] font-bold text-slate-700">달러 화면입니다. 1달러는 몇 원인가요?
+          <input type="text" inputmode="decimal" value="${state.settings.usdRate || ''}" placeholder="예: 1334.8" onchange="setUsdRate(this.value)" class="field text-right mt-1" />
+          <span class="block mt-1 text-[12.5px] text-slate-500">적은 환율로 원화 금액을 계산합니다. 증권사 원화 금액과 조금 다를 수 있습니다.</span></label>` : '')
+        + (!isTrade && seenSum && Math.abs(readSum - seenSum) > seenSum * 0.01 ? `<p class="p-3 rounded-xl border border-amber-400 bg-amber-50 text-[13px] font-bold text-amber-900 leading-relaxed">⚠️ 읽은 평가액 합계는 ${fmtKRW(readSum)}인데 사진의 합계는 ${fmtKRW(seenSum)}입니다. 화면 일부만 찍었거나 잘못 읽은 숫자가 있는지 확인해 주세요.</p>` : '');
+      document.getElementById('staging-list').innerHTML = notes +
         (shown.length ? shown.join('') : stagingRows.length ? `<p class="text-[13px] font-bold text-slate-600 leading-relaxed">${emptyNote}</p>` : '')
         + (folded.length ? `<details class="rounded-xl border border-slate-200 bg-slate-50">
             <summary class="px-3 py-2.5 text-[13px] font-bold text-slate-500">${isTrade ? '매매가 아닌 줄' : '변동 없는 종목'} ${folded.length}개 (눌러서 보기)</summary>
@@ -2721,6 +2891,7 @@
         stagingRows[idx].qty = roundQty(val);
       } else {
         stagingRows[idx][field] = Math.round(Number(val) || 0);
+        stagingRows[idx].usd = null; // 직접 고친 원화 금액을 환율이 덮지 않게 합니다
       }
       if (field === 'action' || field === 'name' || field === 'account') {
         if (field !== 'action') Object.assign(stagingRows[idx], { isNew: false, autoFrom: undefined, pickedFrom: undefined, raw: field === 'name' ? stagingRows[idx].name : stagingRows[idx].raw });
@@ -2772,6 +2943,8 @@
       stagingRealized = {};
       stagingDeposits = {};
       stagingHashes = [];
+      stagingTotals = [];
+      document.getElementById('deposit-included').checked = true;
       selectedImageFiles = [];
       renderImagePreviews();
       document.getElementById('money-apply').checked = true;
@@ -3181,7 +3354,7 @@
       const target = better || (!stagingMultiAccount && wrongSeen.length === 1 ? wrongSeen[0] : '');
       const emptyAccounts = comparedAccounts.filter(a => !state.holdings.some(h => h.account === a) && stagingRows.some(r => r.account === a && needsPick(r)));
       const checkHtml = (target ? alertBox(`이 사진은 「${escapeHtml(target)}」 계좌로 보입니다. 지금은 「${escapeHtml(comparedLabel)}」에 넣으려고 합니다.${switchBtn(target)}`) : '')
-        + (!state.holdings.length ? alertBox('이 창에는 기존 자료가 없어 모든 종목이 새 종목으로 보입니다. 저장하지 말고 설정에서 연동하거나 자료를 먼저 불러와 주세요.')
+        + (!state.holdings.length ? alertBox('이 창에는 기존 자료가 없어 모든 종목이 새 종목으로 보입니다. 저장하지 말고 「백업 불러오기」로 자료를 먼저 불러와 주세요.')
           : emptyAccounts.map(a => alertBox(`「${escapeHtml(a)}」에는 저장된 종목이 하나도 없습니다. 계좌를 잘못 골랐는지 확인해 주세요.<button type="button" data-account="${escapeHtml(a)}" onclick="markAllNew(this.dataset.account)" class="block w-full mt-2 py-2.5 rounded-xl bg-white border border-red-300 text-red-700 text-[14px] font-extrabold">처음 넣는 계좌예요</button>`)).join(''))
         + (asking.size && state.holdings.length && !emptyAccounts.length ? alertBox(`기존 종목인지 확인할 줄이 ${asking.size}개 있습니다. 위의 ⚠️ 종목에서 「기존 종목」이나 「새로 산 종목」을 골라 주세요. 고르기 전에는 저장되지 않습니다.`) : '');
       const misplaced = better ? [] : misplacedNew(diffs);
@@ -3215,13 +3388,28 @@
       }).join('');
     }
 
+    // 삼성 국내01과 해외01처럼 예수금을 함께 쓰는 계좌가 두 번 세어지지 않게 합니다.
+    function sameDeposit() {
+      for (const [a, v] of Object.entries(stagingDeposits)) {
+        const other = Object.entries({ ...state.cashByAccount, ...stagingDeposits }).find(([b, x]) => b !== a && v > 0 && x === v);
+        if (other) return `「${a}」과 「${other[0]}」의 예수금이 ${fmtKRW(v)}으로 똑같습니다. 같은 돈이면 두 번 더해집니다.`;
+      }
+      return '';
+    }
+
     // 사진에서 예수금만 읽었을 때
-    function commitDepositsOnly(dateVal) {
+    function commitDepositsOnly(dateVal, force) {
+      const twin = sameDeposit();
+      if (twin && force !== true) {
+        openConfirmModal('한 번 더 확인해 주세요', twin + '\n\n그래도 저장할까요?', () => commitDepositsOnly(dateVal, true));
+        return;
+      }
       saveUndo();
+      planSavedRealized(stagingRealized, dateVal).plan.forEach(p => setItemRealized(p.it, p.part));
       const plan = planCash({});
       state.settings.cashDeposit = plan.total;
       Object.entries(plan.known).forEach(([a, v]) => { state.cashByAccount[a] = v; state.cashAsOf[a] = dateVal; });
-      state.uploads = state.uploads.concat(stagingHashes).slice(-400);
+      state.uploads = state.uploads.concat(stagingHashes).slice(-800);
       recordSnapshot(dateVal);
       saveState();
       clearStaging();
@@ -3248,7 +3436,7 @@
       }
 
       if (!state.holdings.length && stagingRows.some(needsPick)) {
-        showToast('이 창에는 기존 자료가 없습니다. 연동하거나 자료를 먼저 불러와 주세요.', 'error');
+        showToast('이 창에는 기존 자료가 없습니다. 「백업 불러오기」로 자료를 먼저 불러와 주세요.', 'error');
         return;
       }
       const asking = stagingRows.filter(needsPick);
@@ -3272,7 +3460,12 @@
         showToast('반영할 매수·매도가 없습니다.', 'error');
         return;
       }
-      if (applyMoney && getStagingMoney(diffs).problems.length) {
+      if (needsRate()) {
+        showToast('달러 화면입니다. 환율을 먼저 적어 주세요.', 'error');
+        document.getElementById('staging-list').scrollIntoView?.({ behavior: 'smooth' });
+        return;
+      }
+      if (getStagingMoney(diffs).problems.length) {
         showToast('⚠️ 표시된 내용을 먼저 고쳐 주세요.', 'error');
         return;
       }
@@ -3287,7 +3480,10 @@
       const other = betterAccount() || stagingRows.map(r => r.seenAccount).find((a, i) => a && a !== stagingRows[i].account);
       if (other) asks.push(`사진은 「${other}」 계좌로 보이는데 「${accounts.join(', ')}」에 저장합니다.`);
       if (stagingRows.some(r => r.guessed)) asks.push(`사진에 계좌 이름이 없어 추정했습니다: ${Array.from(new Set(stagingRows.filter(r => r.guessed).map(r => r.account))).join(', ')}`);
-      const doubtful = updateMode === 'replace' ? stagingRows.filter(r => rowWarnings({ ...r, qtyKept: false }).length).map(r => r.name) : [];
+      const doubtful = stagingRows.filter(r => (updateMode === 'replace' || r.action !== 'hold') && rowWarnings(r).filter(x => !x.startsWith('사진에 수량이 없어')).length).map(r => r.name);
+      const undecided = updateMode === 'trade' ? stagingRows.filter(r => r.action === 'hold' && r.date).map(r => r.name) : [];
+      if (undecided.length) asks.push(`매수인지 매도인지 못 읽어 빠지는 줄이 있습니다: ${Array.from(new Set(undecided)).join(', ')}`);
+      if (applyMoney && sameDeposit()) asks.push(sameDeposit());
       if (doubtful.length) asks.push(`숫자 확인 표시(⚠️)가 남아 있습니다: ${Array.from(new Set(doubtful)).join(', ')}`);
       if (applyMoney) {
         const left = Object.fromEntries(Object.entries(stagingRealized).filter(([k]) => !stagingSells.some(x => x.key === k)));
@@ -3311,7 +3507,7 @@
         d.counted = applyMoney && !s.pension;
       });
       stagingRows.forEach(r => { const from = r.autoFrom || r.pickedFrom; if (from && from !== r.name) (state.aliases = state.aliases || {})[aliasKey(r.account, from)] = r.name; });
-      state.uploads = state.uploads.concat(stagingHashes, updateMode === 'trade' ? [sig] : []).slice(-400);
+      state.uploads = state.uploads.concat(stagingHashes, updateMode === 'trade' ? [sig, ...stagingRows.filter(r => r.action !== 'hold').map(tradeSig)] : []).slice(-800);
       if (updateMode === 'replace') accounts.forEach(a => { state.acctUpdated[a] = dateVal; });
       if (applyMoney) {
         const s = state.settings;
@@ -3434,6 +3630,7 @@
     function saveSettingsModal() {
       const oldPensionCash = Number(state.settings.pensionCash) || 0;
       state.settings = {
+        ...state.settings,
         realizedStock: Math.round(parseNumber(document.getElementById('input-realized-stock').value)),
         realizedPension: Math.round(parseNumber(document.getElementById('input-realized-pension').value)),
         debtLoan: Math.round(parseNumber(document.getElementById('input-debt-loan').value)),
@@ -3536,6 +3733,11 @@
         }))), '날짜별잔액');
         XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(state.flows.map(f => ({ 날짜: f.date, 계좌명: f.account, 금액: f.amount }))), '입출금');
 
+        const s = state.settings;
+        XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet([
+          ['증권사 예수금', s.cashDeposit], ['저축액', s.cashSavings], ['대출', -s.debtLoan], ['김천돈', -s.debtGimcheon], ['연금 현금성 자금', s.pensionCash], ['주식 실현손익', s.realizedStock], ['연금 기간수익', s.realizedPension]
+        ].map(([항목, 금액]) => ({ 항목, 금액 }))), '저축·부채');
+
         XLSX.writeFile(wb, `이악물고레벨업_${state.lastUpdated}.xlsx`);
         showToast('엑셀 파일을 만들었습니다.');
       } catch (e) {
@@ -3591,8 +3793,10 @@
           const next = cleanState(parsed);
           if (state.holdings.length) saveUndo();
           state = next;
+          heroEdit = false;
           saveState();
           renderAll();
+          switchTab('overview');
           showToast('백업 데이터를 성공적으로 불러왔습니다.');
         } catch (err) {
           console.error(err);
@@ -3895,6 +4099,7 @@
     function syncRender() {
       const m = syncMeta();
       const show = (id, on, kind = 'block') => { const c = document.getElementById(id).classList; c.toggle('hidden', !on); if (kind === 'flex') c.toggle('flex', on); };
+      show('sync-card', Boolean(m));
       show('sync-form', !m);
       show('sync-on', Boolean(m), 'flex');
       show('sync-alert', Boolean(m && syncConflict));
